@@ -1,0 +1,29 @@
+{
+  "presets": {
+    "Breakout": {
+      "filters": ["ema_filter", "rsi_filter", "volume_filter", "macd_filter"],
+      "params": {
+        "rsi_min": 45,
+        "rsi_max": 70,
+        "volume_multiplier": 1.5
+      }
+    },
+    "Momentum": {
+      "filters": ["ema_filter", "rsi_filter", "volume_filter"],
+      "params": {
+        "rsi_min": 50,
+        "rsi_max": 75,
+        "volume_multiplier": 2.0
+      }
+    },
+    "Consolidation": {
+      "filters": ["ema_filter", "bb_squeeze_filter", "obv_filter"],
+      "params": {
+        "rsi_min": 40,
+        "rsi_max": 65,
+        "volume_multiplier": 0.8
+      }
+    }
+  },
+  "active_preset": "Breakout"
+}

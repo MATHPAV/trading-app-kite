@@ -6,3 +6,8 @@ venv/
 *.db
 *.csv
 daily_scans/
+
+# Knowledge base — generated files, never commit
+knowledge/source/*.docx
+knowledge/.rag_index.json
+knowledge/converted/
