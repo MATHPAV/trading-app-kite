@@ -11,15 +11,16 @@ Nothing goes near real capital until all 10 tasks are complete and paper trading
 **Depends on:** Nothing — this is the foundation
 
 ### Subtasks
-- [ ] 1.1 Create `data/errors.py` — KiteAuthError, KiteDataError, KiteRateLimitError
-- [ ] 1.2 Create `data/base.py` — abstract interface: fetch_ohlcv(), fetch_quote(), is_authenticated()
-- [ ] 1.3 Create `data/kite_handler.py` — implement KiteConnect class
+- [x] 1.1 Create `data/errors.py` — KiteAuthError, KiteDataError, KiteRateLimitError
+- [x] 1.2 Create `data/base.py` — abstract interface: fetch_ohlcv(), fetch_quote(), is_authenticated()
+- [x] 1.3 Create `data/kite_handler.py` — implement KiteConnect class
   - login_flow(): generate URL, open browser, accept request_token, exchange for access_token, save to .env
   - get_historical(symbol, from_date, to_date, interval): return pandas DataFrame with OHLCV
   - get_quote(symbol): return dict with LTP, volume, open, high, low, close
   - is_authenticated(): check token expiry, raise KiteAuthError if expired
-- [ ] 1.4 Create `config.py` — KITE_API_KEY, KITE_API_SECRET loaded from .env; PARALLEL_WORKERS=3
-- [ ] 1.5 Create `tests/test_data_layer.py`
+- [x] 1.4 Create `config.py` — KITE_API_KEY, KITE_API_SECRET loaded from .env; PARALLEL_WORKERS=3
+- [x] 1.5 Create `tests/test_data_layer.py`
+- [x] 1.6 Create `get_ohlcv_with_today(symbol, months=6)` — append today's candle from live quote when missing
 
 ### Test criteria (must pass before Task 2)
 - Token refresh works end to end
@@ -75,13 +76,13 @@ Nothing goes near real capital until all 10 tasks are complete and paper trading
 **Depends on:** Task 1 (data layer)
 
 ### Subtasks
-- [ ] 3.1 Create `indicators/ema.py` — EMA 9, 20, 50, 200 using ewm(span=N, adjust=False).mean()
-- [ ] 3.2 Create `indicators/rsi.py` — Wilder smoothing using ewm(alpha=1/14, min_periods=14, adjust=False)
-- [ ] 3.3 Create `indicators/macd.py` — MACD line, signal line, histogram
-- [ ] 3.4 Create `indicators/bollinger.py` — upper, mid, lower using SMA20 +/- 2*std(ddof=1)
-- [ ] 3.5 Create `indicators/obv.py` — numpy vectorised: np.cumsum(np.sign(np.diff(close)) * volume)
-- [ ] 3.6 Create `indicators/vma.py` — volume.rolling(20).mean()
-- [ ] 3.7 Create `tests/test_indicators.py`
+- [x] 3.1 Create `indicators/ema.py` — EMA 9, 20, 50, 200 using ewm(span=N, adjust=False).mean()
+- [x] 3.2 Create `indicators/rsi.py` — Wilder smoothing using ewm(alpha=1/14, min_periods=14, adjust=False)
+- [x] 3.3 Create `indicators/macd.py` — MACD line, signal line, histogram
+- [x] 3.4 Create `indicators/bollinger.py` — upper, mid, lower using SMA20 +/- 2*std(ddof=1)
+- [x] 3.5 Create `indicators/obv.py` — numpy vectorised: np.cumsum(np.sign(np.diff(close)) * volume)
+- [x] 3.6 Create `indicators/vma.py` — volume.rolling(20).mean()
+- [x] 3.7 Create `tests/test_indicators.py`
 
 ### Test criteria (must pass before Task 4)
 - RSI for RELIANCE matches TradingView within 0.5%
@@ -219,7 +220,14 @@ Nothing goes near real capital until all 10 tasks are complete and paper trading
   - check_sl_hit(position, live_price): return True if CMP below SL
   - check_target_hit(position, live_price): return True if CMP above T1 or T2
   - format_event_alert(event_type, symbol, cmp, level): return formatted message string
-- [ ] 8.3 Create `alerts/scheduled_alerts.py`
+- [x] 8.3 Create `alerts/event_alerts.py` — entry zone alerts with direction/volume (FR-14)
+  - check_entry_alert(symbol, cmp, entry, tick_buffer, avg_volume): return EntryAlert or None
+  - EntryAlert dataclass: symbol, cmp, entry, direction, price_change_pct, volume_ratio, volume_trend, signal, timestamp
+  - Signal classification: Strong / Caution / Warning / Neutral
+  - 30-minute cooldown per symbol
+  - SL and target alerts fire once only (no repeat)
+  - format_entry_alert(alert): return formatted Telegram message
+- [ ] 8.4 Create `alerts/scheduled_alerts.py`
   - morning_brief(journal_intelligence_results): format and send 9AM brief
   - evening_summary(scan_results, portfolio_pnl): format and send 5:30PM summary
 

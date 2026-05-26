@@ -292,6 +292,88 @@ class KiteHandler(BaseDataHandler):
         return self.get_quote(symbol)
 
     # ------------------------------------------------------------------
+    # OHLCV with today's candle (solves pre-6:30 PM data lag)
+    # ------------------------------------------------------------------
+
+    def get_ohlcv_with_today(
+        self,
+        symbol: str,
+        months: int = 6,
+    ) -> pd.DataFrame:
+        """
+        Fetch historical OHLCV and append today's candle if not already present.
+
+        The Kite historical API returns yesterday as the last candle before
+        ~6:30 PM. This method patches that gap by appending a synthetic
+        today candle built from the live quote.
+
+        Logic:
+            1. Fetch historical OHLCV from (today - months) to today.
+            2. Fetch live quote.
+            3. If last row date == today → return as-is (post-6:30 PM, already complete).
+            4. If last row date != today AND quote["volume"] > 0 → append today's candle.
+            5. If quote["volume"] == 0 → market not open yet, return historical as-is.
+
+        Args:
+            symbol: NSE trading symbol, e.g. "RELIANCE"
+            months: Number of months of history to fetch (default 6).
+
+        Returns:
+            DataFrame with columns: [date, open, high, low, close, volume]
+            Sorted ascending by date. Today's candle appended when available.
+
+        Raises:
+            KiteAuthError / KiteDataError / KiteRateLimitError on API failure.
+        """
+        from datetime import timedelta
+
+        today = date.today()
+        from_date = today - timedelta(days=months * 30)
+
+        df = self.get_historical(symbol, from_date, today)
+        quote = self.get_quote(symbol)
+
+        last_date = df["date"].iloc[-1].date()
+
+        if last_date == today:
+            # Historical API already includes today (post-6:30 PM)
+            logger.debug("%s: today's candle already present in historical data.", symbol)
+            return df
+
+        if quote["volume"] == 0:
+            logger.warning(
+                "Market not open yet for %s — today's candle not appended", symbol
+            )
+            return df
+
+        # Build today's candle from the live quote
+        today_candle = pd.DataFrame([{
+            "date":   pd.Timestamp(today),
+            "open":   float(quote["open"]),
+            "high":   float(quote["high"]),
+            "low":    float(quote["low"]),
+            "close":  float(quote["ltp"]),
+            "volume": int(quote["volume"]),
+        }])
+
+        df = pd.concat([df, today_candle], ignore_index=True)
+        logger.info(
+            "%s: appended today's candle — open=%.2f high=%.2f low=%.2f "
+            "close=%.2f volume=%d",
+            symbol,
+            quote["open"],
+            quote["high"],
+            quote["low"],
+            quote["ltp"],
+            quote["volume"],
+        )
+        return df
+
+    # Alias
+    def fetch_ohlcv_with_today(self, symbol: str, months: int = 6) -> pd.DataFrame:
+        return self.get_ohlcv_with_today(symbol, months)
+
+    # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 

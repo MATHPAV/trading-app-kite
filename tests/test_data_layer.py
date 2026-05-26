@@ -192,12 +192,13 @@ class TestKiteHandlerConstruction:
         monkeypatch.setenv("KITE_API_SECRET", "")
         monkeypatch.setenv("KITE_ACCESS_TOKEN", "")
 
-        with patch("data.kite_handler.KiteConnect"):
-            from data.kite_handler import KiteHandler
-            from data.errors import KiteAuthError
+        with patch("data.kite_handler.load_dotenv"):  # prevent .env from overriding
+            with patch("data.kite_handler.KiteConnect"):
+                from data.kite_handler import KiteHandler
+                from data.errors import KiteAuthError
 
-            with pytest.raises(KiteAuthError):
-                KiteHandler()
+                with pytest.raises(KiteAuthError):
+                    KiteHandler()
 
     def test_constructs_successfully_with_valid_env(self, mock_kite_connect):
         handler, _ = mock_kite_connect
@@ -591,16 +592,20 @@ class TestConfig:
         monkeypatch.setenv("KITE_API_KEY", "test_key_123")
         import importlib
         import config
-
-        importlib.reload(config)
+        # Patch load_dotenv BEFORE reload so .env doesn't override monkeypatch
+        with patch.object(config, "load_dotenv", return_value=None):
+            pass
+        # Reload with load_dotenv patched at the dotenv module level
+        with patch("dotenv.load_dotenv", return_value=None):
+            importlib.reload(config)
         assert config.KITE_API_KEY == "test_key_123"
 
     def test_kite_api_secret_loaded_from_env(self, monkeypatch):
         monkeypatch.setenv("KITE_API_SECRET", "test_secret_456")
         import importlib
         import config
-
-        importlib.reload(config)
+        with patch("dotenv.load_dotenv", return_value=None):
+            importlib.reload(config)
         assert config.KITE_API_SECRET == "test_secret_456"
 
     def test_active_filters_is_list(self):
@@ -626,8 +631,117 @@ class TestConfig:
 
 
 # ---------------------------------------------------------------------------
-# Integration tests — skipped unless --integration flag is passed
+# get_ohlcv_with_today()
 # ---------------------------------------------------------------------------
+
+
+class TestGetOhlcvWithToday:
+    """Tests for the today-candle patching logic."""
+
+    def _make_handler_with_mocks(
+        self,
+        mock_env,
+        last_date_is_today: bool,
+        quote_volume: int,
+    ):
+        """
+        Build a KiteHandler whose get_historical and get_quote are pre-patched.
+
+        last_date_is_today: whether the last historical candle is today or yesterday
+        quote_volume:       volume returned by get_quote (0 = market closed)
+        """
+        from datetime import date, timedelta
+        from unittest.mock import MagicMock, patch
+
+        today = date.today()
+        last_hist_date = today if last_date_is_today else today - timedelta(days=1)
+
+        candles = [
+            {
+                "date": today - timedelta(days=5 - i),
+                "open": 2800.0 + i,
+                "high": 2850.0 + i,
+                "low":  2750.0 + i,
+                "close": 2820.0 + i,
+                "volume": 1_000_000,
+            }
+            for i in range(5)
+        ]
+        # Override the last candle's date
+        candles[-1]["date"] = last_hist_date
+
+        with patch("data.kite_handler.KiteConnect") as MockKC:
+            mock_kc = MagicMock()
+            MockKC.return_value = mock_kc
+            mock_kc.profile.return_value = {"user_id": "ZV1234"}
+            mock_kc.instruments.return_value = [
+                {"tradingsymbol": "RELIANCE", "exchange": "NSE", "instrument_token": 738561}
+            ]
+            mock_kc.historical_data.return_value = candles
+            mock_kc.quote.return_value = {
+                "NSE:RELIANCE": {
+                    "last_price": 2900.0,
+                    "volume": quote_volume,
+                    "ohlc": {
+                        "open": 2860.0,
+                        "high": 2920.0,
+                        "low":  2840.0,
+                        "close": 2880.0,
+                    },
+                }
+            }
+
+            from data.kite_handler import KiteHandler
+            handler = KiteHandler()
+            return handler
+
+    def test_today_candle_appended_when_missing(self, mock_env):
+        """Last historical row is yesterday + quote has volume → today appended."""
+        from datetime import date
+
+        handler = self._make_handler_with_mocks(
+            mock_env, last_date_is_today=False, quote_volume=500_000
+        )
+        df = handler.get_ohlcv_with_today("RELIANCE", months=1)
+
+        assert df["date"].iloc[-1].date() == date.today()
+        assert len(df) == 6  # 5 historical + 1 today
+
+    def test_today_candle_not_appended_when_already_present(self, mock_env):
+        """Last historical row is already today → no duplicate appended."""
+        from datetime import date
+
+        handler = self._make_handler_with_mocks(
+            mock_env, last_date_is_today=True, quote_volume=500_000
+        )
+        df = handler.get_ohlcv_with_today("RELIANCE", months=1)
+
+        # Should still be 5 rows — no extra row added
+        assert len(df) == 5
+        assert df["date"].iloc[-1].date() == date.today()
+
+    def test_today_candle_not_appended_when_market_closed(self, mock_env):
+        """Quote volume == 0 (market not open) → DataFrame unchanged."""
+        handler = self._make_handler_with_mocks(
+            mock_env, last_date_is_today=False, quote_volume=0
+        )
+        df = handler.get_ohlcv_with_today("RELIANCE", months=1)
+
+        # Still 5 rows — today not appended
+        assert len(df) == 5
+
+    def test_today_candle_uses_ltp_as_close(self, mock_env):
+        """The close of the appended today candle must equal quote['ltp']."""
+        handler = self._make_handler_with_mocks(
+            mock_env, last_date_is_today=False, quote_volume=500_000
+        )
+        df = handler.get_ohlcv_with_today("RELIANCE", months=1)
+
+        # ltp in mock is 2900.0
+        assert df["close"].iloc[-1] == pytest.approx(2900.0)
+
+
+
 
 
 @pytest.mark.integration

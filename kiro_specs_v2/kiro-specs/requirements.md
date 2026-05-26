@@ -25,6 +25,7 @@ As a trader, I want the app to connect to Kite Connect so that I have reliable m
 - GIVEN a valid token, WHEN the app fetches historical data, THEN return 6 months OHLCV candles for any NSE stock
 - GIVEN a valid token, WHEN the app fetches a live quote, THEN return LTP, volume, and today's OHLC
 - GIVEN jugaad-data or NSELive is imported, THEN fail — Kite Connect must replace them completely
+- GIVEN get_ohlcv_with_today() is called at any time, WHEN today's candle is missing from historical data AND market is open (volume > 0), THEN append today's partial candle built from live quote
 
 ---
 
@@ -185,6 +186,25 @@ As a trader, I want the app to learn from my trade history so that verdicts impr
   - Example rule: "Rising wedge in IT sector — avoid, 33% win rate (2/6 trades)"
 - GIVEN scan is about to run, WHEN live context is prepared, THEN pass current win rates to Claude as context
 - GIVEN fewer than 20 closed trades exist, WHEN self learning runs, THEN skip — insufficient data
+
+---
+
+## FR-14 — Live Entry Alerts
+
+As a trader, I want Telegram alerts when a stock approaches my planned entry level so that I can act in time.
+
+**Acceptance criteria:**
+- GIVEN a stock is on my entry watchlist, WHEN CMP comes within 0.5% of entry level, THEN fire a Telegram alert
+- GIVEN entry alert fires, THEN include price direction (rising/falling) over last 5 minutes
+- GIVEN entry alert fires, THEN include volume ratio vs 20-day average (rising/declining)
+- GIVEN direction is rising AND volume > 1.2x avg, THEN classify signal as Strong
+- GIVEN direction is rising AND volume < 0.8x avg, THEN classify signal as Caution
+- GIVEN direction is falling AND volume > 1.2x avg, THEN classify signal as Warning
+- GIVEN direction is falling AND volume < 0.8x avg, THEN classify signal as Neutral
+- GIVEN an entry alert has fired for a symbol, WHEN less than 30 minutes have passed, THEN do not fire another entry alert for that symbol
+- GIVEN price moves more than 1% away from entry and returns, THEN reset cooldown and allow new alert
+- GIVEN SL is hit, THEN fire alert once only — no repeat
+- GIVEN target is hit, THEN fire alert once only — no repeat
 
 ---
 
