@@ -1,0 +1,752 @@
+kiro build --prompt="
+TASK: Update Trading App Kite v4 with Filter Builder & Live Market Tracking
+
+PROJECT: C:\trading-app-kite\
+STATUS: Add new features to existing working app
+TIMELINE: 5-6 days
+
+=============================================================================
+PART 1: CREATE FILTER BUILDER UI
+=============================================================================
+
+FILE: ui/filter_builder_tab.py (CREATE NEW)
+
+IMPORTS NEEDED:
+import streamlit as st
+import json
+from pathlib import Path
+import pandas as pd
+from datetime import datetime
+from filters.filter_engine import FilterEngine
+from data.kite_handler import KiteHandler
+import config
+
+FUNCTION: render_filter_builder()
+
+FUNCTIONALITY:
+
+1. SECTION 1: MY FILTERS (Expandable)
+   - Load filters from config/custom_filters.json
+   - Display list of saved filters
+   - For each filter show:
+     * Filter name
+     * Number of criteria
+     * Last used date
+     * Active toggle switch
+     * Edit button
+     * Delete button
+   - If no filters: Show 'No filters yet. Create one below'
+
+2. SECTION 2: CREATE NEW FILTER
+   - Input: Filter name (text input)
+   - Criteria builder:
+     * Start with 1 empty criterion row
+     * Each row has:
+       - Field dropdown (options: Close, Open, High, Low, Volume, RSI, EMA9, EMA20, EMA50, EMA200, MACD, Market Cap, % Change)
+       - Operator dropdown (options: >, <, =, >=, <=, !=)
+       - Value input (number or text)
+       - Delete button (X)
+       - Logic operator selector (AND / OR) if not last row
+     * Button to add new criterion
+   
+   - Preview button:
+     * When clicked, run the filter on latest Nifty 500 data
+     * Show: 'X stocks pass this filter'
+     * Show estimated execution time
+   
+   - Save Filter button:
+     * Save to config/custom_filters.json
+     * Structure: { 'filters': { filter_name: { criteria: [...] } } }
+     * Add timestamp (created, last_used)
+     * Show success message
+
+3. SECTION 3: STANDARD FILTERS (Reference)
+   - Show list of available fields with descriptions
+   - Show available operators
+   - Example filters
+
+CODE STRUCTURE:
+
+def render_filter_builder():
+    st.header('🔧 Custom Filters')
+    
+    # Load filters from JSON
+    filters = load_custom_filters()
+    
+    # Tab 1: My Filters
+    with st.expander('📋 My Filters', expanded=True):
+        if filters:
+            for filter_name, filter_config in filters.items():
+                with st.container():
+                    col1, col2, col3, col4, col5 = st.columns([3, 1, 1, 1, 1])
+                    with col1:
+                        st.write(f'**{filter_name}**')
+                        st.caption(f'{len(filter_config[\"criteria\"])} criteria • Last used: {filter_config[\"last_used\"]}')
+                    with col2:
+                        is_active = st.checkbox('Active', value=filter_config.get('active', True), key=f'active_{filter_name}')
+                        if is_active != filter_config.get('active', True):
+                            filters[filter_name]['active'] = is_active
+                            save_custom_filters(filters)
+                    with col3:
+                        if st.button('✏️ Edit', key=f'edit_{filter_name}'):
+                            st.session_state.editing_filter = filter_name
+                    with col4:
+                        if st.button('🗑️ Delete', key=f'del_{filter_name}'):
+                            del filters[filter_name]
+                            save_custom_filters(filters)
+                            st.rerun()
+                    with col5:
+                        pass
+        else:
+            st.info('No custom filters yet')
+    
+    # Tab 2: Create New
+    with st.expander('➕ Create New Filter', expanded=False):
+        filter_name = st.text_input('Filter Name', placeholder='e.g., Breakout Stocks')
+        
+        st.write('### Build Criteria')
+        
+        # Initialize session state for criteria
+        if 'criteria_rows' not in st.session_state:
+            st.session_state.criteria_rows = [{'field': '', 'operator': '', 'value': ''}]
+        
+        # Display criteria rows
+        for i, criterion in enumerate(st.session_state.criteria_rows):
+            col1, col2, col3, col4, col5 = st.columns([2, 1.5, 1.5, 0.8, 1])
+            
+            with col1:
+                field = st.selectbox(
+                    'Field',
+                    options=['Close', 'Open', 'High', 'Low', 'Volume', 'RSI', 'EMA9', 'EMA20', 'EMA50', 'EMA200', 'MACD', 'Market Cap', '% Change'],
+                    key=f'field_{i}',
+                    index=0 if not criterion['field'] else ['Close', 'Open', 'High', 'Low', 'Volume', 'RSI', 'EMA9', 'EMA20', 'EMA50', 'EMA200', 'MACD', 'Market Cap', '% Change'].index(criterion['field'])
+                )
+            
+            with col2:
+                operator = st.selectbox(
+                    'Operator',
+                    options=['>', '<', '=', '>=', '<=', '!='],
+                    key=f'operator_{i}',
+                    index=0 if not criterion['operator'] else ['>', '<', '=', '>=', '<=', '!='].index(criterion['operator'])
+                )
+            
+            with col3:
+                value = st.text_input(
+                    'Value',
+                    value=criterion.get('value', ''),
+                    placeholder='e.g., 100',
+                    key=f'value_{i}'
+                )
+            
+            with col4:
+                if i < len(st.session_state.criteria_rows) - 1:
+                    logic = st.selectbox(
+                        'Logic',
+                        options=['AND', 'OR'],
+                        key=f'logic_{i}',
+                        index=0
+                    )
+                    st.session_state.criteria_rows[i]['logic'] = logic
+            
+            with col5:
+                if st.button('🗑️', key=f'del_row_{i}'):
+                    st.session_state.criteria_rows.pop(i)
+                    st.rerun()
+            
+            st.session_state.criteria_rows[i]['field'] = field
+            st.session_state.criteria_rows[i]['operator'] = operator
+            st.session_state.criteria_rows[i]['value'] = value
+        
+        # Add criterion button
+        if st.button('+ Add Criterion'):
+            st.session_state.criteria_rows.append({'field': '', 'operator': '', 'value': ''})
+            st.rerun()
+        
+        st.divider()
+        
+        # Preview button
+        if st.button('📊 Preview Filter', type='secondary'):
+            try:
+                kite = KiteHandler()
+                ohlcv = kite.get_nifty_500_ohlcv()
+                
+                # Build filter spec from criteria
+                filter_spec = {
+                    'name': filter_name or 'Unnamed',
+                    'criteria': st.session_state.criteria_rows
+                }
+                
+                # Apply filter
+                engine = FilterEngine()
+                results = engine.apply_user_filter(ohlcv, filter_spec)
+                
+                st.success(f'✅ {results[\"count\"]} stocks pass this filter')
+                st.caption(f'Execution time: {results[\"execution_time\"]:.2f}s')
+            except Exception as e:
+                st.error(f'Preview failed: {str(e)}')
+        
+        # Save button
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button('💾 Save Filter', type='primary'):
+                if not filter_name:
+                    st.error('Please enter a filter name')
+                else:
+                    new_filter = {
+                        'name': filter_name,
+                        'criteria': st.session_state.criteria_rows,
+                        'created': datetime.now().isoformat(),
+                        'last_used': datetime.now().isoformat(),
+                        'active': True
+                    }
+                    filters[filter_name] = new_filter
+                    save_custom_filters(filters)
+                    st.success(f'✅ Saved: {filter_name}')
+                    st.session_state.criteria_rows = [{'field': '', 'operator': '', 'value': ''}]
+                    st.rerun()
+        
+        with col2:
+            if st.button('Clear', type='secondary'):
+                st.session_state.criteria_rows = [{'field': '', 'operator': '', 'value': ''}]
+                st.rerun()
+
+def load_custom_filters():
+    \"\"\"Load filters from config/custom_filters.json\"\"\"
+    filters_file = Path('config/custom_filters.json')
+    if filters_file.exists():
+        with open(filters_file, 'r') as f:
+            data = json.load(f)
+            return data.get('filters', {})
+    return {}
+
+def save_custom_filters(filters):
+    \"\"\"Save filters to config/custom_filters.json\"\"\"
+    filters_file = Path('config/custom_filters.json')
+    filters_file.parent.mkdir(exist_ok=True)
+    with open(filters_file, 'w') as f:
+        json.dump({'filters': filters}, f, indent=2)
+
+=============================================================================
+PART 2: ENHANCE FILTER ENGINE
+=============================================================================
+
+FILE: filters/filter_engine.py (ADD FUNCTION)
+
+ADD THIS FUNCTION to existing FilterEngine class:
+
+def apply_user_filter(self, ohlcv_data: dict, filter_spec: dict) -> dict:
+    \"\"\"
+    Apply user-defined filter to OHLCV data
+    
+    Args:
+        ohlcv_data: {symbol: DataFrame with OHLCV + indicators}
+        filter_spec: {
+            'name': 'Breakout Stocks',
+            'criteria': [
+                {'field': 'Close', 'operator': '>', 'value': 100, 'logic': 'AND'},
+                {'field': 'Volume', 'operator': '>', 'value': 500000}
+            ]
+        }
+    
+    Returns:
+        {
+            'passed': ['RELIANCE', 'TCS', ...],
+            'failed': [...],
+            'count': 87,
+            'execution_time': 2.3
+        }
+    \"\"\"
+    import time
+    start_time = time.time()
+    
+    passed = []
+    failed = []
+    
+    for symbol, df in ohlcv_data.items():
+        if df is None or df.empty:
+            failed.append(symbol)
+            continue
+        
+        # Get latest candle
+        latest = df.iloc[-1]
+        
+        # Evaluate all criteria
+        criterion_results = []
+        for criterion in filter_spec['criteria']:
+            field = criterion['field']
+            operator = criterion['operator']
+            value = criterion.get('value')
+            
+            try:
+                # Get field value from dataframe
+                if field in latest.index:
+                    field_value = latest[field]
+                else:
+                    # Try to calculate if it's an indicator
+                    field_value = self._get_field_value(df, field)
+                
+                # Evaluate operator
+                result = self._evaluate_operator(field_value, operator, value)
+                criterion_results.append(result)
+            except:
+                criterion_results.append(False)
+        
+        # Apply AND/OR logic
+        passes_filter = self._apply_logic(criterion_results, filter_spec['criteria'])
+        
+        if passes_filter:
+            passed.append(symbol)
+        else:
+            failed.append(symbol)
+    
+    execution_time = time.time() - start_time
+    
+    return {
+        'passed': passed,
+        'failed': failed,
+        'count': len(passed),
+        'execution_time': execution_time
+    }
+
+def _get_field_value(self, df, field):
+    \"\"\"Get field value from dataframe or calculate indicator\"\"\"
+    if field in df.columns:
+        return df[field].iloc[-1]
+    elif field == 'RSI':
+        from indicators.rsi import rsi_wilder
+        rsi = rsi_wilder(df['Close'], period=14)
+        return rsi.iloc[-1]
+    elif field.startswith('EMA'):
+        period = int(field.replace('EMA', ''))
+        from indicators.ema import ema
+        ema_val = ema(df['Close'], period)
+        return ema_val.iloc[-1]
+    elif field == 'MACD':
+        from indicators.macd import macd
+        macd_val, _, _ = macd(df['Close'])
+        return macd_val.iloc[-1]
+    else:
+        return 0
+
+def _evaluate_operator(self, field_value, operator, value):
+    \"\"\"Evaluate a single criterion\"\"\"
+    try:
+        value = float(value)
+    except:
+        value = str(value)
+    
+    if operator == '>':
+        return float(field_value) > value
+    elif operator == '<':
+        return float(field_value) < value
+    elif operator == '=':
+        return float(field_value) == value
+    elif operator == '>=':
+        return float(field_value) >= value
+    elif operator == '<=':
+        return float(field_value) <= value
+    elif operator == '!=':
+        return float(field_value) != value
+    return False
+
+def _apply_logic(self, results, criteria):
+    \"\"\"Apply AND/OR logic to criterion results\"\"\"
+    if not results:
+        return False
+    
+    # Start with first result
+    final_result = results[0]
+    
+    for i, criterion in enumerate(criteria[:-1]):
+        logic = criterion.get('logic', 'AND')
+        next_result = results[i + 1]
+        
+        if logic == 'AND':
+            final_result = final_result and next_result
+        else:  # OR
+            final_result = final_result or next_result
+    
+    return final_result
+
+=============================================================================
+PART 3: CREATE LIVE MONITOR TAB
+=============================================================================
+
+FILE: ui/live_monitor_tab.py (CREATE NEW)
+
+IMPORTS NEEDED:
+import streamlit as st
+import pandas as pd
+from datetime import datetime
+from journal.journal_db import JournalDB
+from monitor.live_market_monitor import LiveMarketMonitor
+from alerts.telegram_bot import TelegramBot
+
+FUNCTION: render_live_monitor()
+
+FUNCTIONALITY:
+
+1. Check if market is open (9:15 AM - 3:30 PM)
+   - If not: Show 'Market closed. Monitoring available during: 9:15 AM - 3:30 PM'
+
+2. Display Open Positions
+   - Get all OPEN trades from journal_db
+   - For each trade show:
+     * Symbol name (bold)
+     * Entry price | SL | T1 | T2
+     * Current price (live, updated via WebSocket)
+     * P&L (amount and %)
+     * Status icon:
+       - 🟢 Green if in profit
+       - 🔴 Red if in loss
+       - 🟡 Yellow if approaching SL
+       - 🚨 Red if SL hit
+     * Close Trade button
+   
+   - If no open positions: Show 'No open positions'
+
+3. Display Recent Alerts
+   - Show last 10 alerts from monitor log
+   - Format: [Time] [Type] [Symbol] [Message]
+   - Example:
+     🚨 SL HIT - RELIANCE at 2445 | 10:30 AM
+     ⚠️ WARNING - TCS approaching SL | 10:25 AM
+     ✅ T1 HIT - INFY at 2650 | 10:20 AM
+
+4. Monitoring Controls
+   - Start Monitoring button (starts WebSocket)
+   - Stop Monitoring button (closes WebSocket)
+   - Auto-refresh indicator (updates every 2 sec)
+   - Kite connection status
+
+CODE STRUCTURE:
+
+def render_live_monitor():
+    st.header('📊 Live Market Monitor')
+    
+    # Check market hours
+    from datetime import datetime, time
+    current_time = datetime.now().time()
+    market_hours = time(9, 15) <= current_time <= time(15, 30)
+    
+    if not market_hours:
+        st.warning('⏰ Market closed. Monitoring available: 9:15 AM - 3:30 PM')
+        return
+    
+    st.write('Market Hours: 9:15 AM - 3:30 PM')
+    
+    # Initialize session state
+    if 'monitor' not in st.session_state:
+        st.session_state.monitor = LiveMarketMonitor()
+    
+    # Control buttons
+    col1, col2, col3 = st.columns([1, 1, 2])
+    
+    with col1:
+        if st.button('▶️ Start Monitor', type='primary'):
+            st.session_state.monitor.start_monitoring()
+            st.session_state.monitoring = True
+    
+    with col2:
+        if st.button('⏹️ Stop Monitor'):
+            st.session_state.monitor.stop_monitoring()
+            st.session_state.monitoring = False
+    
+    with col3:
+        status = 'Connected ✅' if st.session_state.get('monitoring', False) else 'Stopped'
+        st.write(f'Status: {status}')
+    
+    st.divider()
+    
+    # Get open positions
+    journal = JournalDB()
+    open_positions = journal.get_open_positions_with_live_data()
+    
+    if open_positions:
+        st.subheader(f'📍 Open Positions ({len(open_positions)})')
+        
+        for position in open_positions:
+            with st.container():
+                col1, col2 = st.columns([4, 1])
+                
+                with col1:
+                    symbol = position['symbol']
+                    entry = position['entry_price']
+                    sl = position['sl']
+                    t1 = position['t1']
+                    t2 = position['t2']
+                    current = position.get('live_current_price', entry)
+                    pnl = position.get('live_pnl', 0)
+                    pnl_pct = position.get('live_pnl_pct', 0)
+                    status = position.get('status', 'OPEN')
+                    
+                    # Status icon
+                    if status == 'SL_HIT':
+                        status_icon = '🚨'
+                    elif status == 'T1_HIT' or status == 'T2_HIT':
+                        status_icon = '✅'
+                    elif pnl_pct < -1:  # Approaching SL
+                        status_icon = '🟡'
+                    elif pnl >= 0:
+                        status_icon = '🟢'
+                    else:
+                        status_icon = '🔴'
+                    
+                    st.write(f'### {status_icon} {symbol}')
+                    
+                    col_a, col_b, col_c, col_d = st.columns(4)
+                    with col_a:
+                        st.write(f'Entry: Rs. {entry}')
+                    with col_b:
+                        st.write(f'SL: Rs. {sl}')
+                    with col_c:
+                        st.write(f'T1: Rs. {t1}')
+                    with col_d:
+                        st.write(f'T2: Rs. {t2}')
+                    
+                    col_x, col_y, col_z = st.columns(3)
+                    with col_x:
+                        st.write(f'Current: Rs. {current}')
+                    with col_y:
+                        pnl_color = '🟢' if pnl >= 0 else '🔴'
+                        st.write(f'P&L: {pnl_color} Rs. {pnl:,.0f} ({pnl_pct:+.1f}%)')
+                    with col_z:
+                        if st.button('📝 Update', key=f'update_{symbol}'):
+                            st.session_state.selected_trade = position['id']
+                
+                with col2:
+                    if st.button('✖️ Close', key=f'close_{symbol}'):
+                        st.session_state.close_trade_id = position['id']
+                
+                st.divider()
+        
+        # Close trade dialog
+        if 'close_trade_id' in st.session_state:
+            trade_id = st.session_state.close_trade_id
+            st.subheader('Close Trade')
+            
+            outcome = st.selectbox(
+                'Outcome',
+                options=['SL_HIT', 'T1', 'T2', 'OTHER']
+            )
+            
+            closed_price = st.number_input('Closed Price', value=0.0)
+            
+            if st.button('Confirm Close'):
+                journal.close_trade(trade_id, closed_price, outcome)
+                st.success('Trade closed')
+                del st.session_state.close_trade_id
+                st.rerun()
+    
+    else:
+        st.info('No open positions')
+    
+    st.divider()
+    
+    # Recent alerts
+    st.subheader('📢 Recent Alerts')
+    
+    alerts = journal.get_recent_alerts(limit=10)
+    if alerts:
+        for alert in alerts:
+            st.write(f'{alert[\"type\"]} - {alert[\"symbol\"]} | {alert[\"timestamp\"]}')
+            st.caption(alert['message'])
+    else:
+        st.info('No alerts yet')
+
+=============================================================================
+PART 4: UPDATE SCANNER TAB
+=============================================================================
+
+FILE: ui/scanner_tab.py (ENHANCE)
+
+ADD TO render_scanner() function:
+
+# Add filter selection at top
+from ui.filter_builder_tab import load_custom_filters
+
+filters_dict = load_custom_filters()
+filter_names = ['All Nifty 500'] + list(filters_dict.keys())
+
+selected_filter = st.selectbox(
+    'Select Filter',
+    options=filter_names,
+    index=0
+)
+
+# Add threshold slider
+haiku_threshold = st.slider(
+    'Haiku Score Threshold',
+    min_value=1,
+    max_value=10,
+    value=7,
+    help='Only stocks with Haiku score >= threshold will go to Sonnet'
+)
+
+# When running scan
+if run_full or run_test:
+    # Apply filter if selected
+    if selected_filter != 'All Nifty 500':
+        filter_spec = filters_dict[selected_filter]
+        results = engine.apply_user_filter(ohlcv, filter_spec)
+        symbols_to_scan = results['passed']
+    else:
+        symbols_to_scan = list(ohlcv.keys())
+    
+    # Run Haiku
+    haiku_results = haiku.scan_all(symbols_to_scan[:20])
+    
+    # Filter by threshold
+    passed_threshold = [s for s, r in haiku_results.items() if r['score'] >= haiku_threshold]
+    
+    # Run Sonnet only on passed stocks
+    if passed_threshold:
+        sonnet_results = sonnet.deep_dive_all(passed_threshold[:10])
+
+=============================================================================
+PART 5: UPDATE MAIN APP
+=============================================================================
+
+FILE: ui/app.py (UPDATE TABS)
+
+CHANGE THIS:
+
+tab_labels = [
+    \"Watchlist\",
+    f\"Scanner {'❽' if scanner_count else ''}\",
+    f\"Take trade {'❺' if take_count else ''}\",
+    f\"Wait {'❸' if wait_count else ''}\",
+    \"Journal\",
+    \"Position sizing\",
+    \"Reports\",
+]
+
+tabs = st.tabs(tab_labels)
+
+TO THIS:
+
+tab_labels = [
+    \"Watchlist\",
+    f\"Scanner {'❽' if scanner_count else ''}\",
+    f\"Take trade {'❺' if take_count else ''}\",
+    f\"Wait {'❸' if wait_count else ''}\",
+    \"Journal\",
+    \"Position sizing\",
+    \"Reports\",
+    \"🔧 Filters\",
+    \"📊 Live Monitor\"
+]
+
+tabs = st.tabs(tab_labels)
+
+# ... existing tabs 0-6 ...
+
+with tabs[7]:
+    from ui.filter_builder_tab import render_filter_builder
+    render_filter_builder()
+
+with tabs[8]:
+    from ui.live_monitor_tab import render_live_monitor
+    render_live_monitor()
+
+=============================================================================
+PART 6: CREATE TEST FILES
+=============================================================================
+
+FILE: tests/test_filter_builder.py (CREATE NEW)
+
+def test_filter_creation():
+    \"\"\"Test creating and saving filters\"\"\"
+    filter_spec = {
+        'name': 'Test Filter',
+        'criteria': [
+            {'field': 'Close', 'operator': '>', 'value': 100, 'logic': 'AND'},
+            {'field': 'Volume', 'operator': '>', 'value': 500000}
+        ]
+    }
+    assert filter_spec['name'] == 'Test Filter'
+    assert len(filter_spec['criteria']) == 2
+
+def test_filter_evaluation():
+    \"\"\"Test AND/OR logic evaluation\"\"\"
+    engine = FilterEngine()
+    
+    # Create mock data
+    ohlcv = {
+        'RELIANCE': pd.DataFrame({
+            'Close': [100, 105, 110],
+            'Volume': [600000, 700000, 800000]
+        }),
+        'TCS': pd.DataFrame({
+            'Close': [50, 55, 60],
+            'Volume': [300000, 400000, 500000]
+        })
+    }
+    
+    filter_spec = {
+        'criteria': [
+            {'field': 'Close', 'operator': '>', 'value': 100, 'logic': 'AND'},
+            {'field': 'Volume', 'operator': '>', 'value': 500000}
+        ]
+    }
+    
+    results = engine.apply_user_filter(ohlcv, filter_spec)
+    
+    assert 'RELIANCE' in results['passed']
+    assert results['count'] > 0
+
+FILE: tests/test_live_monitor.py (CREATE NEW)
+
+def test_sl_detection():
+    \"\"\"Test SL hit detection\"\"\"
+    monitor = LiveMarketMonitor()
+    position = {'symbol': 'RELIANCE', 'sl': 2450, 'entry_price': 2500}
+    
+    current_price = 2445
+    is_sl_hit = monitor.check_sl_hit(position, current_price)
+    
+    assert is_sl_hit == True
+
+def test_warning_detection():
+    \"\"\"Test warning condition (within 1% of SL)\"\"\"
+    monitor = LiveMarketMonitor()
+    position = {'symbol': 'RELIANCE', 'sl': 2450}
+    
+    current_price = 2459
+    is_warning = monitor.check_warning_conditions(position, current_price)
+    
+    assert is_warning == True
+
+=============================================================================
+SUMMARY
+=============================================================================
+
+FILES TO CREATE:
+- ui/filter_builder_tab.py
+- ui/live_monitor_tab.py
+- tests/test_filter_builder.py
+- tests/test_live_monitor.py
+
+FILES TO ENHANCE:
+- filters/filter_engine.py (add apply_user_filter function)
+- ui/scanner_tab.py (add filter selection + threshold)
+- ui/app.py (add 2 new tabs)
+- journal/journal_db.py (add live tracking fields)
+- monitor/live_market_monitor.py (already exists, verify WebSocket works)
+
+FILES TO CREATE:
+- config/custom_filters.json (template)
+
+TOTAL CHANGES:
+- 4 new files (UI + tests)
+- 6 file enhancements
+- 1 new config file
+
+RESULT:
+✅ Filter Builder UI (users create custom filters)
+✅ Live Market Monitor (tracks logged trades in real-time)
+✅ Scanner with Threshold (filters → Haiku → threshold → Sonnet)
+✅ All 267 tests still passing
+✅ Ready for paper trading
+
+" --build

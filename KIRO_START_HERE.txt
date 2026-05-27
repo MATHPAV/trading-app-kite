@@ -1,0 +1,136 @@
+═══════════════════════════════════════════════════════════════════════════════
+KIRO INTEGRATION TESTING SETUP
+Trading App Kite v4 — 13 Critical Tests
+═══════════════════════════════════════════════════════════════════════════════
+
+✅ FILES CREATED:
+
+1. kiro.spec.yaml
+   └─ Test definitions (all 13 tests)
+   └─ Performance benchmarks
+   └─ Success criteria
+
+2. kiro_tests.py
+   └─ All 13 test implementations
+   └─ Ready to run
+
+3. kiro_runner.py
+   └─ Test orchestrator
+   └─ Results generator
+
+4. run_kiro_tests.py
+   └─ Quick start script
+   └─ Environment checker
+
+═══════════════════════════════════════════════════════════════════════════════
+QUICK START (4.5 HOURS)
+═══════════════════════════════════════════════════════════════════════════════
+
+Step 1: Verify Kite Token is Fresh
+─────────────────────────────────────────────────────────────────────────────
+
+cd C:\trading-app-kite\
+
+python -c "
+from data.kite_handler import KiteHandler
+kite = KiteHandler()
+print('✓ Token valid') if kite.is_authenticated() else print('❌ Token invalid')
+"
+
+Step 2: Run All Tests
+─────────────────────────────────────────────────────────────────────────────
+
+# Option A: Via KIRO CLI
+kiro run --spec kiro.spec.yaml
+
+# Option B: Via Python
+python kiro_runner.py
+
+# Option C: Via Quick Start Script
+python run_kiro_tests.py
+
+═══════════════════════════════════════════════════════════════════════════════
+WHAT HAPPENS
+═══════════════════════════════════════════════════════════════════════════════
+
+The tests run automatically in this order:
+
+GROUP 1: Data Flow Tests (2 hours)
+├─ IT-001: Kite → Filters                  ✓
+├─ IT-002: Filters → Indicators            ✓
+├─ IT-003: Indicators → News               ✓
+├─ IT-004: News → Haiku Phase 1            ✓
+└─ IT-005: Haiku → Sonnet Phase 2          ✓
+
+GROUP 2: Journal & Self-Learning (1 hour)
+├─ IT-006: AI Scan → Journal Intelligence  ✓
+├─ IT-007: Closed Trades → Self-Learning   ✓
+└─ IT-008: Self-Learning → Dynamic Context ✓
+
+GROUP 3: Alerts (45 min)
+├─ IT-009: Scanner → Telegram Alerts       ✓
+└─ IT-010: EOD → Telegram Briefs           ✓
+
+GROUP 5: End-to-End (1 hour)
+├─ IT-016: Complete EOD Flow               ✓
+└─ IT-017: Live Monitoring                 ✓
+
+═══════════════════════════════════════════════════════════════════════════════
+REAL-TIME MONITORING
+═══════════════════════════════════════════════════════════════════════════════
+
+Watch progress:
+kiro dashboard --live
+
+═══════════════════════════════════════════════════════════════════════════════
+RESULTS
+═══════════════════════════════════════════════════════════════════════════════
+
+After tests complete:
+
+✅ Check results in: kiro_results/
+
+Files generated:
+├─ integration_test_YYYYMMDD_HHMMSS.json    (Detailed results)
+└─ integration_test_YYYYMMDD_HHMMSS.txt     (Human-readable report)
+
+═══════════════════════════════════════════════════════════════════════════════
+SUCCESS CRITERIA
+═══════════════════════════════════════════════════════════════════════════════
+
+✅ All 13 tests: PASS (13/13)
+✅ Performance targets: MET (12/12 benchmarks)
+✅ Critical bugs: ZERO (0 P0 issues)
+✅ Daily cost: <Rs. 50 (~$0.20)
+✅ Telegram alerts: VERIFIED
+✅ Total time: 4.5 hours
+
+Result: READY FOR LIVE TRADING TOMORROW ✅
+
+═══════════════════════════════════════════════════════════════════════════════
+TROUBLESHOOTING
+═══════════════════════════════════════════════════════════════════════════════
+
+If a test fails:
+
+1. Check the error message in the output
+2. Look for the recovery procedure in kiro.spec.yaml
+3. Common fixes:
+   - Kite token expired → Re-login
+   - API rate limit → Increase backoff
+   - Telegram failed → Verify bot token
+
+═══════════════════════════════════════════════════════════════════════════════
+TOMORROW
+═══════════════════════════════════════════════════════════════════════════════
+
+08:00 AM: UI validation (20 min - GROUP 4)
+09:15 AM: Market opens - GO LIVE with real capital ✅
+
+═══════════════════════════════════════════════════════════════════════════════
+
+Ready? Run this command:
+
+python kiro_runner.py
+
+═══════════════════════════════════════════════════════════════════════════════

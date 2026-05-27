@@ -66,7 +66,7 @@ SONNET_MODEL: str = os.getenv("SONNET_MODEL", "claude-sonnet-4-6")
 AI_TEMPERATURE: float = 0.0
 
 # Max tokens for Sonnet deep-dive responses
-SONNET_MAX_TOKENS: int = int(os.getenv("SONNET_MAX_TOKENS", "2000"))
+SONNET_MAX_TOKENS: int = int(os.getenv("SONNET_MAX_TOKENS", "3000"))
 
 # ------------------------------------------------------------------
 # News

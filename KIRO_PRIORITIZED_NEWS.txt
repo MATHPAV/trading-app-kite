@@ -1,0 +1,541 @@
+kiro update --prompt="
+PROJECT: Trading App Kite v4
+TASK: Implement prioritized news feed - Market critical first, then positions, then watchlist
+CURRENT: Equal priority to all news
+NEEDED: Smart prioritization based on impact and relevance
+
+=============================================================================
+NEWS PRIORITY HIERARCHY
+=============================================================================
+
+TIER 1: 🔴 CRITICAL - Market-Wide (Impacts ALL stocks)
+────────────────────────────────────────────────────────
+- RBI policy changes (repo rate, interest rates)
+- Stock market crash/circuit breaker
+- Government budget/fiscal announcements
+- Major economic data (GDP, inflation, unemployment)
+- Global events (war, recession, trade)
+- Market-wide circuit breaker (limit-up/limit-down)
+- Nifty/Sensex circuit triggered
+
+Display: TOP of sidebar, RED highlight, ⚠️ ALERT tag
+Update: Every 1 minute
+Action: Immediate notification
+
+TIER 2: 🟠 HIGH - Your OPEN POSITIONS (You're actively trading these)
+──────────────────────────────────────────────────────────────────────
+Stocks: SCI, BHARATFORG, CHOLAFIN (from journal)
+News:
+- Earnings results / EPS miss/beat
+- Dividend announcement
+- Regulatory action / penalties
+- Management change / resignation
+- Merger / acquisition
+- Corporate action (split, bonus)
+- Analyst upgrade/downgrade
+- Supply chain disruption
+
+Display: SECOND in sidebar, ORANGE highlight, 🚨 ACTION tag
+Update: Every 2 minutes
+Action: In-app notification + possibly Telegram alert
+
+TIER 3: 🟡 MEDIUM - Your WATCHLIST (Ready to trade, not yet entered)
+─────────────────────────────────────────────────────────────────────
+Stocks: RELIANCE, INFY, TCS (from scan results)
+News:
+- Technical breakouts / price movements
+- Volume surges
+- News that validates/invalidates pattern
+- Sector rotation news
+
+Display: THIRD in sidebar, YELLOW highlight, 📊 WATCH tag
+Update: Every 5 minutes
+Action: Highlight in watchlist (might change verdict)
+
+TIER 4: ⚪ LOW - General Market News (Background)
+──────────────────────────────────────────────────
+- Commodity prices (crude, gold, metals)
+- Currency movements
+- Global markets (S&P, Nasdaq)
+- Sector trends (IT, banking, auto)
+
+Display: BOTTOM of sidebar, GRAY highlight
+Update: Every 10 minutes
+Action: For context only
+
+=============================================================================
+FILTERING LOGIC
+=============================================================================
+
+def prioritize_news(all_news, open_positions, watchlist):
+    \"\"\"
+    Categorize and prioritize all news.
+    \"\"\"
+    
+    # Get symbols from positions and watchlist
+    open_symbols = [pos['symbol'] for pos in open_positions]
+    watchlist_symbols = list(watchlist.keys())
+    
+    # Categorize
+    critical_news = []
+    position_news = []
+    watchlist_news = []
+    general_news = []
+    
+    for news_item in all_news:
+        # Check if CRITICAL market news
+        if is_critical_market_news(news_item):
+            critical_news.append(news_item)
+        
+        # Check if related to OPEN POSITIONS
+        elif any(symbol in news_item['title'] for symbol in open_symbols):
+            position_news.append(news_item)
+        
+        # Check if related to WATCHLIST
+        elif any(symbol in news_item['title'] for symbol in watchlist_symbols):
+            watchlist_news.append(news_item)
+        
+        # Otherwise GENERAL
+        else:
+            general_news.append(news_item)
+    
+    # Return prioritized
+    return {
+        'tier1_critical': critical_news[:3],      # Top 3
+        'tier2_positions': position_news[:5],     # Top 5
+        'tier3_watchlist': watchlist_news[:5],    # Top 5
+        'tier4_general': general_news[:3]         # Top 3
+    }
+
+def is_critical_market_news(news_item):
+    \"\"\"
+    Check if news is critical market-wide impact.
+    \"\"\"
+    
+    critical_keywords = [
+        'RBI', 'repo rate', 'interest rate',
+        'budget', 'fiscal', 'government',
+        'GDP', 'inflation', 'unemployment',
+        'Nifty', 'Sensex', 'circuit breaker',
+        'market crash', 'recession', 'trade war',
+        'geopolitical', 'war', 'sanctions',
+        'stock market', 'equity market'
+    ]
+    
+    title_lower = news_item['title'].lower()
+    
+    # Must have critical keyword AND strong sentiment
+    has_critical = any(keyword.lower() in title_lower for keyword in critical_keywords)
+    is_urgent = news_item.get('sentiment') in ['negative', 'positive'] and 'crash' in title_lower or 'surge' in title_lower
+    
+    return has_critical and is_urgent
+
+=============================================================================
+FILE TO UPDATE: news/live_news_aggregator.py
+=============================================================================
+
+ADD NEW METHOD:
+
+class LiveNewsAggregator:
+    
+    def get_prioritized_news(self, open_positions, watchlist, limit_total: int = 12) -> Dict:
+        \"\"\"
+        Get all news and prioritize by impact:
+        1. Critical market news (impacts all)
+        2. News for open positions (you're trading)
+        3. News for watchlist (ready to trade)
+        4. General market news
+        \"\"\"
+        
+        # Fetch all news
+        all_news = []
+        
+        # 1. Get macro (market-wide) news
+        macro_news = self.get_macro_news(limit=20)
+        all_news.extend(macro_news)
+        
+        # 2. Get news for each OPEN POSITION
+        for position in open_positions[:5]:  # Top 5 positions
+            symbol = position['symbol']
+            stock_news = self.get_stock_news(symbol, limit=3)
+            all_news.extend(stock_news)
+        
+        # 3. Get news for WATCHLIST stocks
+        for symbol in list(watchlist.keys())[:5]:  # Top 5 watchlist
+            stock_news = self.get_stock_news(symbol, limit=2)
+            all_news.extend(stock_news)
+        
+        # Prioritize
+        return self._prioritize_news(all_news, open_positions, watchlist)
+    
+    def _prioritize_news(self, all_news, open_positions, watchlist):
+        \"\"\"
+        Categorize and prioritize news by tier.
+        \"\"\"
+        
+        open_symbols = [pos['symbol'] for pos in open_positions]
+        watchlist_symbols = list(watchlist.keys())
+        
+        tiers = {
+            'tier1_critical': [],
+            'tier2_positions': [],
+            'tier3_watchlist': [],
+            'tier4_general': []
+        }
+        
+        for news in all_news:
+            title_lower = news['title'].lower()
+            
+            # TIER 1: Critical market news
+            if self._is_critical_market_news(news):
+                tiers['tier1_critical'].append(news)
+            
+            # TIER 2: Open position news
+            elif any(symbol.lower() in title_lower for symbol in open_symbols):
+                tiers['tier2_positions'].append(news)
+            
+            # TIER 3: Watchlist news
+            elif any(symbol.lower() in title_lower for symbol in watchlist_symbols):
+                tiers['tier3_watchlist'].append(news)
+            
+            # TIER 4: General
+            else:
+                tiers['tier4_general'].append(news)
+        
+        # Limit each tier
+        tiers['tier1_critical'] = sorted(
+            tiers['tier1_critical'],
+            key=lambda x: x['timestamp'],
+            reverse=True
+        )[:3]
+        
+        tiers['tier2_positions'] = sorted(
+            tiers['tier2_positions'],
+            key=lambda x: (self._get_impact_score(x), x['timestamp']),
+            reverse=True
+        )[:5]
+        
+        tiers['tier3_watchlist'] = sorted(
+            tiers['tier3_watchlist'],
+            key=lambda x: x['timestamp'],
+            reverse=True
+        )[:5]
+        
+        tiers['tier4_general'] = sorted(
+            tiers['tier4_general'],
+            key=lambda x: x['timestamp'],
+            reverse=True
+        )[:3]
+        
+        return tiers
+    
+    def _is_critical_market_news(self, news):
+        \"\"\"
+        Determine if news is critical market-wide.
+        \"\"\"
+        
+        critical_keywords = [
+            'rbi', 'repo rate', 'interest rate', 'mpc decision',
+            'budget', 'fiscal', 'government announcement',
+            'gdp', 'inflation', 'unemployment', 'cpi',
+            'nifty', 'sensex', 'circuit breaker', 'limit up', 'limit down',
+            'market crash', 'stock market', 'equity market',
+            'recession', 'trade war', 'geopolitical', 'sanctions',
+            'global recession', 'war', 'terrorism', 'natural disaster'
+        ]
+        
+        title_lower = news['title'].lower()
+        
+        # Count critical keywords
+        critical_count = sum(1 for kw in critical_keywords if kw in title_lower)
+        
+        # Must have at least 1 critical keyword
+        if critical_count == 0:
+            return False
+        
+        # Check sentiment strength
+        is_strong = news['sentiment'] in ['positive', 'negative']
+        
+        return is_strong
+    
+    def _get_impact_score(self, news):
+        \"\"\"
+        Score news impact on trading (higher = more urgent).
+        \"\"\"
+        
+        score = 0
+        
+        # Sentiment impact
+        if news['sentiment'] == 'negative':
+            score += 3
+        elif news['sentiment'] == 'positive':
+            score += 2
+        else:
+            score += 1
+        
+        # News type impact
+        impact_keywords = {
+            'earnings': 5,
+            'result': 5,
+            'dividend': 4,
+            'acquisition': 5,
+            'merger': 5,
+            'regulatory': 4,
+            'penalty': 4,
+            'management': 3,
+            'breakout': 2
+        }
+        
+        title_lower = news['title'].lower()
+        for keyword, impact in impact_keywords.items():
+            if keyword in title_lower:
+                score += impact
+                break
+        
+        return score
+
+=============================================================================
+UPDATE: ui/watchlist_tab.py - Prioritized News Display
+=============================================================================
+
+Replace news sidebar display:
+
+'''
+def render_watchlist():
+    \"\"\"Watchlist with prioritized news sidebar.\"\"\"
+    
+    # ... (existing code)
+    
+    # Get data
+    from journal.journal_db import JournalDB
+    db = JournalDB()
+    open_positions = db.get_open_positions()
+    scan_results = st.session_state.get('sonnet_results', {})
+    
+    # Get prioritized news
+    from news.live_news_aggregator import LiveNewsAggregator
+    news_agg = LiveNewsAggregator()
+    
+    prioritized = news_agg.get_prioritized_news(
+        open_positions=open_positions,
+        watchlist=scan_results
+    )
+    
+    # Display news sidebar
+    with col_sidebar:
+        st.subheader(\"📰 Live News\")
+        
+        # TIER 1: CRITICAL MARKET NEWS
+        if prioritized['tier1_critical']:
+            with st.container():
+                st.write(\"### 🔴 CRITICAL ALERTS\")
+                
+                for news in prioritized['tier1_critical']:
+                    with st.container():
+                        # High visibility styling
+                        st.error(f\"⚠️ {news['title']}\")
+                        st.caption(f\"🚨 MARKET IMPACT\")
+                        st.caption(f\"{news['source']} · {get_time_ago(news['timestamp'])}\")
+                        st.write(news['summary'])
+                        st.divider()
+        
+        # TIER 2: POSITION NEWS (Open trades)
+        if prioritized['tier2_positions']:
+            with st.container():
+                st.write(\"### 🟠 YOUR POSITIONS\")
+                st.caption(f\"{len(prioritized['tier2_positions'])} news items\")
+                
+                for news in prioritized['tier2_positions']:
+                    with st.container():
+                        # Extract symbol
+                        symbol = extract_symbol(news['title'])
+                        
+                        # Color by sentiment
+                        if news['sentiment'] == 'negative':
+                            st.warning(f\"🔴 {symbol}\")
+                        elif news['sentiment'] == 'positive':
+                            st.success(f\"🟢 {symbol}\")
+                        else:
+                            st.info(f\"⭕ {symbol}\")
+                        
+                        st.caption(f\"{news['title'][:50]}...\")
+                        st.caption(f\"{news['source']} · {get_time_ago(news['timestamp'])}\")
+                        
+                        # Impact tag
+                        impact = get_impact_level(news)
+                        if impact == 'high':
+                            st.caption(\"⚡ HIGH IMPACT\")
+                        
+                        st.divider()
+        
+        # TIER 3: WATCHLIST NEWS
+        if prioritized['tier3_watchlist']:
+            with st.expander(f\"🟡 WATCHLIST ({len(prioritized['tier3_watchlist'])})\"):
+                for news in prioritized['tier3_watchlist']:
+                    symbol = extract_symbol(news['title'])
+                    
+                    st.write(f\"**{symbol}**\")
+                    st.caption(f\"{news['title'][:50]}...\")
+                    st.caption(f\"{news['source']} · {get_time_ago(news['timestamp'])}\")
+                    st.divider()
+        
+        # TIER 4: GENERAL NEWS
+        if prioritized['tier4_general']:
+            with st.expander(f\"⚪ MARKET NEWS ({len(prioritized['tier4_general'])})\"):
+                for news in prioritized['tier4_general']:
+                    st.caption(f\"{news['title'][:50]}...\")
+                    st.caption(f\"{news['source']} · {get_time_ago(news['timestamp'])}\")
+                    st.divider()
+        
+        # Refresh button
+        if st.button(\"🔄 Refresh News\"):
+            st.rerun()
+
+def extract_symbol(title):
+    \"\"\"Extract stock symbol from news title.\"\"\"
+    common_symbols = ['RELIANCE', 'TCS', 'INFY', 'SBIN', 'BHARATFORG', 'CHOLAFIN', 'JSW', 'NCLF']
+    
+    for symbol in common_symbols:
+        if symbol in title.upper():
+            return symbol
+    
+    return 'MARKET'
+
+def get_time_ago(timestamp):
+    \"\"\"Format timestamp as relative time.\"\"\"
+    from datetime import datetime
+    
+    diff = int(datetime.now().timestamp()) - timestamp
+    
+    if diff < 60:
+        return \"just now\"
+    elif diff < 3600:
+        return f\"{diff//60}m ago\"
+    elif diff < 86400:
+        return f\"{diff//3600}h ago\"
+    else:
+        return f\"{diff//86400}d ago\"
+
+def get_impact_level(news):
+    \"\"\"Determine impact level of news.\"\"\"
+    
+    high_impact = ['earnings', 'dividend', 'acquisition', 'merger', 'penalty']
+    
+    for keyword in high_impact:
+        if keyword.lower() in news['title'].lower():
+            return 'high'
+    
+    return 'medium'
+'''
+
+=============================================================================
+NEWS NOTIFICATION STRATEGY
+=============================================================================
+
+TIER 1 (Critical): Immediate notification
+- In-app: Red alert in news sidebar
+- Telegram: Alert message to user
+- Example: \"🚨 RBI REPO RATE CUT TO 6.0%\"
+
+TIER 2 (Positions): Highlighted in news sidebar
+- In-app: Orange highlight, top of positions section
+- Telegram: Only if high impact (acquisition, earnings miss)
+- Example: \"🟠 RELIANCE Q4 EARNINGS BEAT - +8% vs estimates\"
+
+TIER 3 (Watchlist): Expandable section
+- In-app: Separate section, collapsed by default
+- Telegram: No automatic notification
+- Manual click to expand and see
+
+TIER 4 (General): Collapsed section at bottom
+- In-app: Bottom of sidebar
+- No notification
+- For reference only
+
+=============================================================================
+TELEGRAM NOTIFICATION CONDITIONS
+=============================================================================
+
+Send Telegram alert ONLY if:
+
+TIER 1 news: ALWAYS
+- RBI rate decision
+- Stock market circuit breaker
+- Major government policy
+
+TIER 2 news: IF high impact keywords
+- Earnings miss (send alert)
+- Earnings beat (don't send)
+- Acquisition (send alert)
+- Penalty/regulatory (send alert)
+- Dividend (don't send)
+
+TIER 3 news: NEVER
+- Only show in-app
+
+This avoids Telegram spam while keeping user informed of critical news.
+
+=============================================================================
+CACHING & REFRESH
+=============================================================================
+
+Fetch frequency:
+- TIER 1 (Critical): Every 1 minute
+- TIER 2 (Positions): Every 2 minutes
+- TIER 3 (Watchlist): Every 5 minutes
+- TIER 4 (General): Every 10 minutes
+
+But use cache:
+- Don't fetch if cache still valid
+- Combine multiple sources in single fetch
+- Fallback gracefully if API down
+
+Manual refresh button:
+- [🔄 Refresh News] on sidebar
+- Ignores cache, fetches fresh
+- Shows update timestamp
+
+=============================================================================
+EXAMPLE DISPLAY
+=============================================================================
+
+📰 LIVE NEWS
+
+🔴 CRITICAL ALERTS
+────────────────────────────────────────
+⚠️ RBI CUTS REPO RATE TO 6.0% FROM 6.25%
+🚨 MARKET IMPACT
+Reuters · 5m ago
+
+This is a major monetary policy shift that will impact equity valuations
+across sectors. expect positive sentiment in markets today.
+
+────────────────────────────────────────
+
+🟠 YOUR POSITIONS (5)
+────────────────────────────────────────
+🔴 RELIANCE
+Q4 earnings miss - EPS ₹81.5 vs ₹92 estimate
+ET · 12m ago
+⚡ HIGH IMPACT
+
+🟢 CHOLAFIN
+Record quarterly earnings - EPS ₹42 vs ₹38 estimate
+Finnhub · 1h ago
+
+🟢 BHARATFORG
+Acquisition of subsidiary - strategic expansion
+NSE · 2h ago
+
+────────────────────────────────────────
+
+🟡 WATCHLIST (3)
+   [Collapsed - click to expand]
+
+⚪ MARKET NEWS (3)
+   [Collapsed - click to expand]
+
+[🔄 Refresh News]
+
+=============================================================================
+" --build

@@ -1,0 +1,339 @@
+kiro update --prompt="
+PROJECT: Trading App Kite v4
+TASK: Restructure Watchlist tab - Left: Scan Results | Right: Open Positions
+CURRENT: Mixed data (mock + logged trades)
+NEEDED: Clear separation - what to trade vs what you're trading
+
+=============================================================================
+WATCHLIST STRUCTURE (NEW)
+=============================================================================
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         WATCHLIST TAB                                   │
+├──────────────────────────────────┬──────────────────────────────────────┤
+│                                  │                                      │
+│   LEFT: SCAN RESULTS             │   RIGHT: OPEN POSITIONS             │
+│   (Sonnet analysed stocks)       │   (Trades from journal)             │
+│   Ready to be logged as trades   │   Live tracking & monitoring        │
+│                                  │                                      │
+│   RELIANCE                       │   SCI                               │
+│   Take trade ✅                  │   Entry: ₹134                       │
+│   Score: 9/10                    │   CMP: ₹300.20                      │
+│   Trend | LTP ₹2,847 | RSI 62    │   P&L: -₹3,400                     │
+│   Entry: ₹2,750                  │   SL ₹120 | T1 ₹315 | T2 ₹400      │
+│   [Log Trade]                    │   Status: 🟢 HOLD                  │
+│                                  │                                      │
+│   BHARATFORG                     │   BHARATFORG                        │
+│   Wait ⏳                         │   Entry: ₹1,965                     │
+│   Score: 6/10                    │   CMP: ₹1,982 (LIVE)               │
+│   ...                            │   P&L: +₹862 (LIVE)                │
+│                                  │   50 units                          │
+│   CHOLAFIN                       │                                      │
+│   Take trade ✅                  │   CHOLAFIN                          │
+│   Score: 8/10                    │   Entry: ₹1,795                     │
+│   ...                            │   CMP: ₹1,812 (LIVE)               │
+│                                  │   P&L: +₹11,740 (LIVE)             │
+│                                  │   100 units                         │
+│                                  │   Status: 🟡 WARNING (near T1)     │
+│                                  │                                      │
+└──────────────────────────────────┴──────────────────────────────────────┘
+
+=============================================================================
+FILE TO UPDATE: ui/watchlist_tab.py
+=============================================================================
+
+Replace entire render_watchlist() function with:
+
+'''
+def render_watchlist():
+    \"\"\"
+    Watchlist with two sections:
+    - LEFT: Sonnet scan results (ready to trade)
+    - RIGHT: Open positions from journal (live tracking)
+    \"\"\"
+    
+    st.header(\"📊 Watchlist\")
+    
+    # Get data
+    from journal.journal_db import JournalDB
+    from monitor.live_watchlist import LiveWatchlistMonitor
+    
+    db = JournalDB()
+    open_positions = db.get_open_positions()
+    scan_results = st.session_state.get('sonnet_results', {})
+    
+    # Check market hours
+    from datetime import datetime, time
+    current_time = datetime.now().time()
+    is_market_open = time(9, 15) <= current_time <= time(15, 30)
+    
+    # Start live monitor if market open
+    if is_market_open and open_positions:
+        if 'watchlist_monitor' not in st.session_state:
+            st.session_state.watchlist_monitor = LiveWatchlistMonitor()
+        
+        monitor = st.session_state.watchlist_monitor
+        symbols = [pos['symbol'] for pos in open_positions]
+        monitor.start_monitoring(symbols)
+    
+    # ─────────────────────────────────────────────────────────────────
+    # TWO COLUMN LAYOUT
+    # ─────────────────────────────────────────────────────────────────
+    
+    col_left, col_right = st.columns([1, 1], gap=\"large\")
+    
+    # =================================================================
+    # LEFT COLUMN: SONNET SCAN RESULTS
+    # =================================================================
+    
+    with col_left:
+        st.subheader(\"📋 Scan Results (Ready to Trade)\")
+        
+        if not scan_results:
+            st.info(\"No scan results. Run Scanner tab to get Sonnet analysis.\")
+        else:
+            # Filter to TAKE TRADE and WAIT (actionable)
+            actionable = {
+                s: r for s, r in scan_results.items() 
+                if r.get('verdict') in ['TAKE TRADE', 'WAIT']
+            }
+            
+            if not actionable:
+                st.info(\"No actionable stocks from last scan.\")
+            else:
+                st.write(f\"Found {len(actionable)} actionable stocks\")
+                st.divider()
+                
+                for symbol, result in sorted(actionable.items()):
+                    # Get Sonnet analysis
+                    sonnet = st.session_state.get('sonnet_results', {}).get(symbol, {})
+                    
+                    # Card container
+                    with st.container():
+                        # Header: Symbol + Verdict
+                        col_sym, col_score = st.columns([3, 1])
+                        
+                        with col_sym:
+                            verdict = result.get('verdict', 'UNKNOWN')
+                            verdict_color = \"🟢\" if verdict == 'TAKE TRADE' else \"🟡\"
+                            st.write(f\"### {verdict_color} {symbol}\")
+                        
+                        with col_score:
+                            score = result.get('score', 0)
+                            st.metric(\"Score\", f\"{score}/10\")
+                        
+                        # Haiku summary
+                        st.write(f\"**Pattern:** {result.get('pattern', 'N/A')}\")
+                        
+                        col_a, col_b, col_c = st.columns(3)
+                        with col_a:
+                            st.caption(f\"Trend/Vol\")
+                            # Show sparkline placeholder
+                            st.write(\"📊\")
+                        with col_b:
+                            ltp = result.get('cmp', 'N/A')
+                            st.caption(f\"LTP: ₹{ltp}\")
+                        with col_c:
+                            rsi = result.get('rsi', 'N/A')
+                            st.caption(f\"RSI: {rsi}\")
+                        
+                        # Sonnet details (if available)
+                        if sonnet:
+                            st.write(\"**Sonnet Analysis:**\")
+                            
+                            col_entry, col_sl, col_t1 = st.columns(3)
+                            with col_entry:
+                                entry = sonnet.get('entry_levels', 'N/A')
+                                st.write(f\"Entry: ₹{entry}\")
+                            with col_sl:
+                                sl = sonnet.get('sl_level', 'N/A')
+                                st.write(f\"SL: ₹{sl}\")
+                            with col_t1:
+                                t1 = sonnet.get('target_level', 'N/A')
+                                st.write(f\"T1: ₹{t1}\")
+                            
+                            # Log Trade button
+                            if st.button(f\"📝 Log Trade - {symbol}\", key=f\"log_{symbol}\"):
+                                st.session_state.log_trade_symbol = symbol
+                                st.session_state.log_trade_analysis = sonnet
+                                st.success(f\"Navigate to Journal tab to log {symbol}\")
+                        
+                        st.divider()
+    
+    # =================================================================
+    # RIGHT COLUMN: OPEN POSITIONS (LIVE)
+    # =================================================================
+    
+    with col_right:
+        st.subheader(\"📈 Open Positions (Live Tracking)\")
+        
+        if not open_positions:
+            st.info(\"No open positions. Log trades from Scan Results.\")
+        else:
+            st.write(f\"Tracking {len(open_positions)} positions\")
+            
+            if is_market_open:
+                st.caption(\"🟢 LIVE - Updates every 2 seconds\")
+            else:
+                st.caption(\"⭕ Market Closed - Static prices\")
+            
+            st.divider()
+            
+            # Get monitor if available
+            monitor = st.session_state.get('watchlist_monitor')
+            
+            for position in open_positions:
+                symbol = position['symbol']
+                entry = position['entry_price']
+                sl = position['sl']
+                t1 = position['t1']
+                t2 = position.get('t2', 'N/A')
+                qty = position['quantity']
+                
+                # Get live price
+                if monitor and is_market_open:
+                    live_data = monitor.get_live_price(symbol)
+                    current = live_data.get('ltp', entry)
+                else:
+                    current = position.get('live_current_price', entry)
+                
+                # Calculate P&L
+                pnl = (current - entry) * qty
+                pnl_pct = ((current - entry) / entry) * 100
+                
+                # Status
+                if current <= sl:
+                    status_icon = \"🚨\"
+                    status_text = \"SL HIT\"
+                elif current >= t2:
+                    status_icon = \"✅\"
+                    status_text = \"T2 HIT\"
+                elif current >= t1:
+                    status_icon = \"✅\"
+                    status_text = \"T1 HIT\"
+                elif current <= sl * 1.01:
+                    status_icon = \"⚠️\"
+                    status_text = \"SL WARNING\"
+                else:
+                    status_icon = \"🟢\"
+                    status_text = \"HOLD\"
+                
+                # Card container
+                with st.container():
+                    col_sym, col_pnl = st.columns([3, 1])
+                    
+                    with col_sym:
+                        st.write(f\"### {status_icon} {symbol}\")
+                    
+                    with col_pnl:
+                        pnl_color = \"green\" if pnl >= 0 else \"red\"
+                        st.metric(\"P&L\", f\"₹{pnl:+,.0f}\", f\"{pnl_pct:+.1f}%\")
+                    
+                    # Position details
+                    col_entry, col_current, col_qty = st.columns(3)
+                    with col_entry:
+                        st.caption(f\"Entry: ₹{entry}\")
+                    with col_current:
+                        st.caption(f\"CMP: ₹{current:.2f}\")
+                    with col_qty:
+                        st.caption(f\"Qty: {qty}\")
+                    
+                    # Levels
+                    col_sl, col_t1, col_t2 = st.columns(3)
+                    with col_sl:
+                        st.write(f\"SL ₹{sl}\")
+                    with col_t1:
+                        st.write(f\"T1 ₹{t1}\")
+                    with col_t2:
+                        st.write(f\"T2 ₹{t2}\")
+                    
+                    # Status
+                    st.write(f\"**Status:** {status_text}\")
+                    
+                    # Close button
+                    if st.button(f\"✖️ Close\", key=f\"close_{symbol}\"):
+                        st.session_state.close_trade_symbol = symbol
+                    
+                    st.divider()
+    
+    # ─────────────────────────────────────────────────────────────────
+    # TOP BAR: Market Context
+    # ─────────────────────────────────────────────────────────────────
+    
+    # Move to top
+    st.write(\"\")  # Spacer
+
+def render_take_trade_tab():
+    \"\"\"
+    Just show TAKE TRADE stocks from Sonnet scan.
+    Link: \"Log Trade\" goes to Journal.
+    \"\"\"
+    st.subheader(\"🟢 Take Trade Stocks\")
+    
+    sonnet_results = st.session_state.get('sonnet_results', {})
+    haiku_results = st.session_state.get('scan_results', {})
+    
+    take_trades = [
+        s for s, r in haiku_results.items()
+        if r.get('verdict') == 'TAKE TRADE'
+    ]
+    
+    if not take_trades:
+        st.info(\"No TAKE TRADE stocks from last scan\")
+        return
+    
+    for symbol in take_trades:
+        haiku = haiku_results[symbol]
+        sonnet = sonnet_results.get(symbol, {})
+        
+        with st.container():
+            st.write(f\"### {symbol} - Score {haiku['score']}/10\")
+            st.write(sonnet.get('summary', 'No analysis'))
+            
+            if st.button(f\"📝 Log Trade\", key=f\"log_tab_{symbol}\"):
+                st.session_state.log_trade_symbol = symbol
+            
+            st.divider()
+
+def render_wait_tab():
+    \"\"\"Just show WAIT stocks from Sonnet scan.\"\"\"
+    st.subheader(\"🟡 Wait Stocks\")
+    
+    haiku_results = st.session_state.get('scan_results', {})
+    
+    wait_stocks = [
+        s for s, r in haiku_results.items()
+        if r.get('verdict') == 'WAIT'
+    ]
+    
+    if not wait_stocks:
+        st.info(\"No WAIT stocks from last scan\")
+        return
+    
+    for symbol in wait_stocks:
+        result = haiku_results[symbol]
+        st.write(f\"{symbol} - Score {result['score']}/10 | {result.get('pattern')}\")
+'''
+
+=============================================================================
+SUMMARY
+=============================================================================
+
+Watchlist Tab:
+  LEFT: Sonnet scan results (TAKE TRADE + WAIT) - ready to be logged
+  RIGHT: Open positions from journal (live P&L tracking)
+
+Take Trade Tab:
+  TAKE TRADE stocks only - with \"Log Trade\" button
+
+Wait Tab:
+  WAIT stocks only - to monitor for future entry
+
+Journal Tab:
+  Log trades here (uses data from Watchlist \"Log Trade\" button)
+
+Live Monitor Tab:
+  Real-time WebSocket tracking of open positions
+
+=============================================================================
+" --build

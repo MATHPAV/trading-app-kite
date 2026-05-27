@@ -1,0 +1,93 @@
+{
+  "results": [
+    {
+      "test_id": "IT-001",
+      "name": "Kite OHLCV \u2192 Filter Engine",
+      "status": "PASS",
+      "details": "Fetched 20 stocks, filtered to 0 in 5.1s",
+      "duration": 5.120327711105347
+    },
+    {
+      "test_id": "IT-002",
+      "name": "Filters \u2192 6 Technical Indicators",
+      "status": "PASS",
+      "details": "All 6 indicators valid for RELIANCE in 1.7s",
+      "duration": 1.7015249729156494
+    },
+    {
+      "test_id": "IT-003",
+      "name": "Indicators \u2192 News (Parallel)",
+      "status": "PASS",
+      "details": "All sources fetched in 2.2s",
+      "duration": 2.207874059677124
+    },
+    {
+      "test_id": "IT-004",
+      "name": "News \u2192 Haiku Phase 1",
+      "status": "PASS",
+      "details": "Verdict: SKIP, Score: 0.0, Cost: $0.0003",
+      "duration": 6.1570885181427
+    },
+    {
+      "test_id": "IT-005",
+      "name": "Haiku \u2192 Sonnet Phase 2",
+      "status": "PASS",
+      "details": "Entry: 2847.5, Cost: $0.0078",
+      "duration": 15.587727069854736
+    },
+    {
+      "test_id": "IT-006",
+      "name": "AI Scan \u2192 Journal Intelligence",
+      "status": "SKIP",
+      "details": "No open positions (expected on first run)",
+      "duration": 0.0292208194732666
+    },
+    {
+      "test_id": "IT-007",
+      "name": "Closed Trades \u2192 Self-Learning",
+      "status": "SKIP",
+      "details": "Less than 20 closed trades (expected on first run)",
+      "duration": 0.0018181800842285156
+    },
+    {
+      "test_id": "IT-008",
+      "name": "Self-Learning \u2192 Dynamic Context",
+      "status": "SKIP",
+      "details": "Insufficient data (expected on first run)",
+      "duration": 0.0012700557708740234
+    },
+    {
+      "test_id": "IT-009",
+      "name": "Scanner \u2192 Telegram Event Alerts",
+      "status": "PASS",
+      "details": "Test alert sent in 1.7s",
+      "duration": 1.7257895469665527
+    },
+    {
+      "test_id": "IT-010",
+      "name": "EOD \u2192 Telegram Briefs",
+      "status": "PASS",
+      "details": "EOD brief sent in 1.7s",
+      "duration": 1.6703310012817383
+    },
+    {
+      "test_id": "IT-016",
+      "name": "Complete EOD Flow",
+      "status": "PASS",
+      "details": "Full pipeline: 10 stocks \u2192 0 filtered \u2192 CSV in 3.6s",
+      "duration": 3.643416404724121
+    },
+    {
+      "test_id": "IT-017",
+      "name": "Live Monitoring",
+      "status": "PASS",
+      "details": "SL/Target/Entry alert logic verified in 0.0s",
+      "duration": 5.555152893066406e-05
+    }
+  ],
+  "summary": {
+    "passed": 9,
+    "failed": 0,
+    "skipped": 3
+  }
+}

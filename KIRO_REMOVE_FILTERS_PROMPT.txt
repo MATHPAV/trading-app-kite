@@ -1,0 +1,399 @@
+kiro update --prompt="
+PROJECT: Trading App Kite v4
+TASK: Remove filter builder, add CSV upload to scanner
+STATUS: Simplify app for manual stock list workflow
+
+=============================================================================
+OVERVIEW
+=============================================================================
+
+CURRENT FLOW (Remove):
+1. User creates custom filters in app
+2. Runs filters on Nifty 500
+3. Gets filtered stocks
+4. Scans with Haiku + Sonnet
+
+NEW FLOW (Replace with):
+1. User uploads CSV from Chartink (pre-filtered stocks)
+2. Scans uploaded stocks with Haiku + Sonnet
+3. Views results
+4. Monitors live + tracks journal
+
+=============================================================================
+FILES TO DELETE
+=============================================================================
+
+❌ DELETE THESE FILES:
+
+1. ui/filter_builder_tab.py (entire file)
+   - Remove filter builder UI
+   - Remove load_custom_filters() function
+   - Remove save_custom_filters() function
+
+2. config/custom_filters.json (entire file)
+   - No longer needed
+
+3. Remove from tests/:
+   - tests/test_filter_builder.py (entire file)
+
+4. Remove filter-related code from:
+   - filters/filter_engine.py: Delete apply_user_filter() method
+   - filters/filter_engine.py: Delete _get_user_field_value() helper
+   - filters/filter_engine.py: Delete _evaluate_operator() helper
+   - filters/filter_engine.py: Delete _apply_logic() helper
+
+=============================================================================
+FILES TO UPDATE
+=============================================================================
+
+UPDATE: ui/app.py
+─────────────────────────────────────────────────────────────────────────
+
+CHANGE: tab_labels
+
+FROM:
+tab_labels = [
+    \"Watchlist\",
+    f\"Scanner {'❽' if scanner_count else ''}\",
+    f\"Take trade {'❺' if take_count else ''}\",
+    f\"Wait {'❸' if wait_count else ''}\",
+    \"Journal\",
+    \"Position sizing\",
+    \"Reports\",
+    \"🔧 Filters\",
+    \"📊 Live Monitor\"
+]
+
+TO:
+tab_labels = [
+    \"Watchlist\",
+    f\"Scanner {'❽' if scanner_count else ''}\",
+    f\"Take trade {'❺' if take_count else ''}\",
+    f\"Wait {'❸' if wait_count else ''}\",
+    \"Journal\",
+    \"Position sizing\",
+    \"Reports\",
+    \"📊 Live Monitor\"
+]
+
+CHANGE: Remove filter builder import and tab
+
+REMOVE THESE LINES:
+    with tabs[7]:
+        from ui.filter_builder_tab import render_filter_builder
+        render_filter_builder()
+
+    with tabs[8]:
+        from ui.live_monitor_tab import render_live_monitor
+        render_live_monitor()
+
+REPLACE WITH:
+    with tabs[7]:
+        from ui.live_monitor_tab import render_live_monitor
+        render_live_monitor()
+
+=============================================================================
+UPDATE: ui/scanner_tab.py
+─────────────────────────────────────────────────────────────────────────
+
+REPLACE ENTIRE render_scanner() function with:
+
+def render_scanner():
+    \"\"\"Render the scanner tab - upload CSV and scan stocks.\"\"\"
+    st.header(\"🔍 Scanner\")
+    st.write(\"Upload pre-filtered stock list from Chartink and scan with AI\")
+    
+    st.divider()
+    
+    # ─────────────────────────────────────────────────────────────────
+    # CSV Upload Section
+    # ─────────────────────────────────────────────────────────────────
+    
+    st.subheader(\"📤 Upload Stock List\")
+    st.write(\"Export filtered stocks from Chartink as CSV and upload here\")
+    
+    uploaded_file = st.file_uploader(
+        \"Choose CSV file\",
+        type=\"csv\",
+        help=\"CSV should have 'symbol' or 'Symbol' column\"
+    )
+    
+    if uploaded_file:
+        try:
+            import pandas as pd
+            df = pd.read_csv(uploaded_file)
+            
+            # Find symbol column (case-insensitive)
+            symbol_col = None
+            for col in df.columns:
+                if col.lower() == 'symbol':
+                    symbol_col = col
+                    break
+            
+            if not symbol_col:
+                st.error(\"CSV must have 'Symbol' column\")
+                return
+            
+            symbols = df[symbol_col].tolist()
+            st.success(f\"✅ Loaded {len(symbols)} stocks from CSV\")
+            
+            # Display loaded stocks
+            with st.expander(f\"📋 Stocks ({len(symbols)})\", expanded=False):
+                st.dataframe(df, use_container_width=True)
+            
+            st.session_state.uploaded_symbols = symbols
+            st.session_state.uploaded_df = df
+        
+        except Exception as e:
+            st.error(f\"Error reading CSV: {e}\")
+            return
+    
+    st.divider()
+    
+    # ─────────────────────────────────────────────────────────────────
+    # Scan Controls
+    # ─────────────────────────────────────────────────────────────────
+    
+    st.subheader(\"⚙️ Scan Settings\")
+    
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        haiku_threshold = st.slider(
+            \"Haiku Score Threshold\",
+            min_value=1,
+            max_value=10,
+            value=7,
+            help=\"Only stocks with score >= threshold go to Sonnet\"
+        )
+    
+    with col2:
+        st.write(f\"**Selected:** {len(st.session_state.get('uploaded_symbols', []))} stocks\")
+    
+    with col3:
+        st.write(f\"**Cost:** ~\$0.15 (full) | \$0.02 (test)\")
+    
+    st.divider()
+    
+    # ─────────────────────────────────────────────────────────────────
+    # Run Scan
+    # ─────────────────────────────────────────────────────────────────
+    
+    col1, col2, col3 = st.columns([1, 1, 2])
+    
+    with col1:
+        run_full = st.button(\"🚀 Run Full Scan\", type=\"primary\")
+    
+    with col2:
+        run_test = st.button(\"🧪 Test Mode (5 stocks)\", type=\"secondary\")
+    
+    with col3:
+        st.caption(\"Scan uses Haiku → Threshold → Sonnet pipeline\")
+    
+    # Validate we have stocks
+    if (run_full or run_test) and not st.session_state.get('uploaded_symbols'):
+        st.error(\"Please upload a CSV file first\")
+        return
+    
+    # ─────────────────────────────────────────────────────────────────
+    # Execute Scan
+    # ─────────────────────────────────────────────────────────────────
+    
+    if run_full or run_test:
+        test_mode = run_test
+        symbols = st.session_state.get('uploaded_symbols', [])
+        
+        if test_mode:
+            symbols = symbols[:5]
+        
+        st.info(f\"Scanning {len(symbols)} stocks...\")
+        progress = st.progress(0)
+        status_text = st.empty()
+        
+        try:
+            from data.kite_handler import KiteHandler
+            from indicators.ema import calculate as calc_ema
+            from indicators.rsi import calculate as calc_rsi
+            from scanner.haiku_scanner import HaikuScanner
+            from scanner.sonnet_scanner import SonnetScanner
+            from datetime import date, timedelta
+            import pandas as pd
+            
+            # Fetch OHLCV for uploaded symbols
+            status_text.text(f\"Step 1/4: Fetching data for {len(symbols)} stocks...\")
+            progress.progress(25)
+            
+            kite = KiteHandler()
+            to_date = date.today()
+            from_date = to_date - timedelta(days=365)
+            
+            stock_data_map = {}
+            from concurrent.futures import ThreadPoolExecutor
+            
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                def fetch(sym):
+                    try:
+                        return sym, kite.get_historical(sym, from_date, to_date)
+                    except Exception:
+                        return sym, None
+                
+                results = list(executor.map(lambda s: fetch(s), symbols))
+                stock_data_map = {s: df for s, df in results if df is not None}
+            
+            valid_count = len(stock_data_map)
+            st.session_state.shortlist = stock_data_map
+            
+            # Haiku Phase 1
+            status_text.text(f\"Step 2/4: Haiku scan on {valid_count} stocks...\")
+            progress.progress(50)
+            
+            haiku = HaikuScanner()
+            haiku_results = haiku.scan_all(list(stock_data_map.keys())[:20])
+            
+            # Filter by threshold
+            status_text.text(f\"Step 3/4: Filtering by threshold >= {haiku_threshold}...\")
+            progress.progress(70)
+            
+            passed_threshold = [
+                s for s, r in haiku_results.items() 
+                if r.get('score', 0) >= haiku_threshold
+            ]
+            
+            # Sonnet Phase 2
+            status_text.text(f\"Step 4/4: Sonnet analysis on {len(passed_threshold)} stocks...\")
+            progress.progress(85)
+            
+            sonnet_results = {}
+            if passed_threshold:
+                sonnet = SonnetScanner()
+                sonnet_results = sonnet.deep_dive_all(passed_threshold[:10])
+            
+            st.session_state.scan_results = haiku_results
+            st.session_state.sonnet_results = sonnet_results
+            
+            progress.progress(100)
+            status_text.empty()
+            
+            # Display Results
+            st.divider()
+            st.success(f\"✅ Scan complete: {valid_count} stocks analyzed\")
+            
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric(\"Analyzed\", valid_count)
+            col2.metric(\"🟢 Take Trade\", len(passed_threshold))
+            col3.metric(\"🟡 Wait\", len([s for s, r in haiku_results.items() if r.get('verdict') == 'WAIT']))
+            col4.metric(\"🔴 Avoid\", len([s for s, r in haiku_results.items() if r.get('verdict') == 'AVOID']))
+            
+            # Results Tabs
+            tab1, tab2, tab3 = st.tabs([
+                f\"🟢 TAKE TRADE ({len(passed_threshold)})\",
+                f\"🟡 WAIT\",
+                \"📊 All Results\"
+            ])
+            
+            with tab1:
+                st.subheader(\"🟢 TAKE TRADE Stocks\")
+                if sonnet_results:
+                    for stock, analysis in sonnet_results.items():
+                        with st.container():
+                            st.write(f\"### {stock}\")
+                            col_a, col_b, col_c = st.columns(3)
+                            with col_a:
+                                st.write(f\"**Entry:** {analysis.get('entry_levels', 'N/A')}\")
+                            with col_b:
+                                st.write(f\"**SL:** {analysis.get('sl_level', 'N/A')}\")
+                            with col_c:
+                                st.write(f\"**Target:** {analysis.get('target_level', 'N/A')}\")
+                            
+                            st.write(f\"**Thesis:** {analysis.get('summary', 'N/A')[:200]}...\")
+                            
+                            if st.button(\"📝 Log Trade\", key=f\"log_{stock}\"):
+                                st.session_state.selected_stock = stock
+                                st.session_state.selected_analysis = analysis
+                                st.info(f\"Click Journal tab to log {stock}\")
+                            st.divider()
+                else:
+                    st.info(\"No stocks passed threshold\")
+            
+            with tab2:
+                st.subheader(\"🟡 WAIT Stocks\")
+                wait_stocks = [s for s, r in haiku_results.items() if r.get('verdict') == 'WAIT']
+                if wait_stocks:
+                    wait_data = []
+                    for s in wait_stocks:
+                        wait_data.append({
+                            'Stock': s,
+                            'Score': haiku_results[s].get('score', 0),
+                            'Pattern': haiku_results[s].get('pattern', 'N/A')
+                        })
+                    df_wait = pd.DataFrame(wait_data)
+                    st.dataframe(df_wait, use_container_width=True)
+                else:
+                    st.info(\"No WAIT stocks\")
+            
+            with tab3:
+                st.subheader(\"📊 All Results\")
+                all_data = []
+                for s, r in haiku_results.items():
+                    all_data.append({
+                        'Stock': s,
+                        'Score': r.get('score', 0),
+                        'Verdict': r.get('verdict', 'UNKNOWN'),
+                        'Pattern': r.get('pattern', 'N/A')
+                    })
+                df_all = pd.DataFrame(all_data).sort_values('Score', ascending=False)
+                st.dataframe(df_all, use_container_width=True, height=400)
+        
+        except Exception as e:
+            st.error(f\"❌ Scan failed: {str(e)}\")
+            import traceback
+            st.write(traceback.format_exc())
+
+=============================================================================
+SUMMARY OF CHANGES
+=============================================================================
+
+DELETE:
+❌ ui/filter_builder_tab.py
+❌ config/custom_filters.json
+❌ tests/test_filter_builder.py
+
+UPDATE:
+✏️  ui/app.py (remove filter tab)
+✏️  ui/scanner_tab.py (add CSV upload, remove filter logic)
+✏️  filters/filter_engine.py (remove apply_user_filter methods)
+
+RESULT:
+✅ App has 8 tabs (was 9)
+✅ Scanner accepts CSV upload
+✅ Scans uploaded stocks with Haiku → Threshold → Sonnet
+✅ Simpler, faster to maintain
+✅ Focuses on what matters: AI scanning + monitoring + alerts
+
+=============================================================================
+SUCCESS CRITERIA
+=============================================================================
+
+✅ Filter builder tab removed
+✅ CSV upload works in scanner
+✅ Can upload Chartink CSV
+✅ Scanner runs on uploaded stocks
+✅ Haiku threshold filters results
+✅ Sonnet deep dive on passing stocks
+✅ Results display correctly
+✅ All other features work (Journal, Live Monitor, Reports)
+✅ No broken imports
+✅ Tests pass (minus deleted filter tests)
+
+=============================================================================
+TIMELINE
+=============================================================================
+
+KIRO Build: 30 minutes
+Testing: 15 minutes
+Ready: Within 1 hour
+
+Status: Ready for market open tomorrow ✅
+
+=============================================================================
+" --build

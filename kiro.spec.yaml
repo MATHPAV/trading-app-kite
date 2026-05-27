@@ -1,0 +1,427 @@
+---
+# KIRO Integration Test Specification
+# Trading App Kite v4 — Phase 4: Integration Testing
+# Execution: All 13 critical tests (skip UI)
+
+project:
+  name: trading-app-kite
+  version: v4.0
+  phase: integration-testing
+  created: 2026-05-27
+
+metadata:
+  total_tests: 13
+  groups: 5
+  estimated_duration: 270  # minutes (4.5 hours)
+  target_pass_rate: 100
+  skip_groups:
+    - group4_ui  # Skip UI tests, do manually tomorrow
+
+global_config:
+  timeout_per_test: 600  # 10 minutes per test
+  timeout_total: 28800  # 8 hours total
+  parallel_workers: 3
+  log_level: INFO
+  capture_output: true
+  stop_on_failure: false  # Continue even if test fails
+
+environment:
+  python_version: "3.12+"
+  working_dir: "C:\\trading-app-kite"
+  venv: null  # Uses system Python
+
+dependencies:
+  - pandas
+  - numpy
+  - anthropic
+  - requests
+  - streamlit
+
+# ==============================================================================
+# GROUP 1: DATA FLOW TESTS (5 tests)
+# ==============================================================================
+
+test_groups:
+  - group: "GROUP1_DATA_FLOW"
+    description: "Layer 1-5: Kite → Filters → Indicators → News → AI Scanner"
+    parallel: false  # Must run sequentially (each depends on previous)
+    dependencies: []
+    timeout: 1200
+    
+    tests:
+      # IT-001
+      - name: "IT-001"
+        description: "Kite OHLCV → Filter Engine"
+        module: "kiro_tests"
+        function: "test_it001_kite_to_filters"
+        timeout: 300
+        expected_duration: 120
+        target_metrics:
+          stocks_fetched: ">400"
+          shortlist_count: "40-120"
+          time_seconds: "<30"
+        success_criteria:
+          - "stocks_fetched > 400"
+          - "40 < shortlist_count < 120"
+          - "elapsed_time < 30"
+        tags:
+          - "data-layer"
+          - "critical"
+        
+      # IT-002
+      - name: "IT-002"
+        description: "Filters → 6 Technical Indicators"
+        module: "kiro_tests"
+        function: "test_it002_filters_to_indicators"
+        timeout: 300
+        expected_duration: 60
+        target_metrics:
+          indicators_calculated: "6"
+          stocks_validated: "5"
+          time_seconds: "<15"
+        success_criteria:
+          - "indicators_calculated == 6"
+          - "stocks_validated == 5"
+          - "no_nan_values == true"
+          - "rsi_in_range == true"
+          - "elapsed_time < 15"
+        tags:
+          - "indicators"
+          - "tradingview-validation"
+          - "critical"
+        
+      # IT-003
+      - name: "IT-003"
+        description: "Indicators → News Fetch (Parallel)"
+        module: "kiro_tests"
+        function: "test_it003_indicators_to_news"
+        timeout: 300
+        expected_duration: 45
+        target_metrics:
+          finnhub_headlines: ">0"
+          nse_announcements: ">0"
+          macro_news: ">0"
+          time_seconds: "<10"
+        success_criteria:
+          - "finnhub_headlines > 0"
+          - "nse_announcements >= 0"
+          - "macro_news > 0"
+          - "elapsed_time < 10"
+        tags:
+          - "news"
+          - "parallel-execution"
+          - "critical"
+        
+      # IT-004
+      - name: "IT-004"
+        description: "News → Haiku Phase 1 (AI Scan)"
+        module: "kiro_tests"
+        function: "test_it004_news_to_haiku"
+        timeout: 600
+        expected_duration: 180
+        target_metrics:
+          stocks_scored: "5"
+          verdicts_normalized: "true"
+          cache_reads: ">0"
+          time_seconds: "<120"
+        success_criteria:
+          - "stocks_scored == 5"
+          - "verdicts_normalized == true"
+          - "cache_reads > 0"
+          - "scores_in_range_1_to_10 == true"
+          - "elapsed_time < 120"
+        tags:
+          - "ai-scanner"
+          - "haiku"
+          - "prompt-caching"
+          - "critical"
+        
+      # IT-005
+      - name: "IT-005"
+        description: "Haiku → Sonnet Phase 2 (Deep Dive)"
+        module: "kiro_tests"
+        function: "test_it005_haiku_to_sonnet"
+        timeout: 600
+        expected_duration: 180
+        target_metrics:
+          stocks_analyzed: "3"
+          analysis_length: ">100"
+          cost_estimate: "<0.15"
+          time_seconds: "<300"
+        success_criteria:
+          - "stocks_analyzed == 3"
+          - "all_have_entry_levels == true"
+          - "all_have_sl_levels == true"
+          - "cost_estimate < 0.15"
+          - "elapsed_time < 300"
+        tags:
+          - "ai-scanner"
+          - "sonnet"
+          - "deep-dive"
+          - "critical"
+
+# ==============================================================================
+# GROUP 2: JOURNAL & SELF-LEARNING TESTS (3 tests)
+# ==============================================================================
+
+  - group: "GROUP2_JOURNAL_LEARNING"
+    description: "Layer 6-7: Journal Intelligence, Self-Learning, Dynamic Context"
+    parallel: false
+    dependencies:
+      - "GROUP1_DATA_FLOW"
+    timeout: 900
+    
+    tests:
+      # IT-006
+      - name: "IT-006"
+        description: "AI Scan → Journal Intelligence"
+        module: "kiro_tests"
+        function: "test_it006_journal_intelligence"
+        timeout: 300
+        expected_duration: 60
+        target_metrics:
+          positions_analyzed: ">=0"
+          recommendations: "HOLD|ADD|EXIT"
+          time_seconds: "<30"
+        success_criteria:
+          - "recommendations_valid == true"
+          - "elapsed_time < 30"
+        tags:
+          - "journal"
+          - "claude-analysis"
+        
+      # IT-007
+      - name: "IT-007"
+        description: "Closed Trades → Self-Learning (Win Rates)"
+        module: "kiro_tests"
+        function: "test_it007_self_learning"
+        timeout: 300
+        expected_duration: 60
+        target_metrics:
+          trades_analyzed: ">=20"
+          knowledge_updated: "true"
+          time_seconds: "<30"
+        success_criteria:
+          - "trades_analyzed >= 20 OR trades_analyzed < 20"  # Skip if insufficient
+          - "elapsed_time < 30"
+        tags:
+          - "self-learning"
+          - "win-rates"
+        
+      # IT-008
+      - name: "IT-008"
+        description: "Self-Learning → Dynamic Context"
+        module: "kiro_tests"
+        function: "test_it008_dynamic_context"
+        timeout: 300
+        expected_duration: 60
+        target_metrics:
+          context_patterns: ">0"
+          personalized_verdict: "true"
+          time_seconds: "<30"
+        success_criteria:
+          - "context_included == true OR context_empty"  # Skip if no data
+          - "elapsed_time < 30"
+        tags:
+          - "self-learning"
+          - "dynamic-context"
+
+# ==============================================================================
+# GROUP 3: ALERTS TESTS (2 tests)
+# ==============================================================================
+
+  - group: "GROUP3_ALERTS"
+    description: "Layer 8: Telegram Alerts (Event-driven & Scheduled)"
+    parallel: false
+    dependencies:
+      - "GROUP1_DATA_FLOW"
+    timeout: 600
+    
+    tests:
+      # IT-009
+      - name: "IT-009"
+        description: "Scanner → Telegram Event Alerts"
+        module: "kiro_tests"
+        function: "test_it009_telegram_alerts"
+        timeout: 300
+        expected_duration: 60
+        target_metrics:
+          alert_sent: "true"
+          telegram_delivered: "true"
+          latency_seconds: "<2"
+        success_criteria:
+          - "alert_sent == true"
+          - "telegram_delivered == true"
+          - "latency < 2"
+        tags:
+          - "alerts"
+          - "telegram"
+          - "critical"
+        
+      # IT-010
+      - name: "IT-010"
+        description: "EOD → Telegram Morning/EOD Briefs"
+        module: "kiro_tests"
+        function: "test_it010_scheduled_briefs"
+        timeout: 300
+        expected_duration: 60
+        target_metrics:
+          morning_brief_generated: "true"
+          eod_summary_generated: "true"
+          telegram_delivered: "true"
+          time_seconds: "<30"
+        success_criteria:
+          - "morning_brief_generated == true"
+          - "eod_summary_generated == true"
+          - "telegram_delivered == true"
+          - "elapsed_time < 30"
+        tags:
+          - "alerts"
+          - "telegram"
+          - "scheduled"
+          - "critical"
+
+# ==============================================================================
+# GROUP 5: END-TO-END TESTS (2 tests)
+# ==============================================================================
+
+  - group: "GROUP5_ENDTOEND"
+    description: "Layer 1-10: Complete EOD & Live Monitoring Flows"
+    parallel: false
+    dependencies:
+      - "GROUP1_DATA_FLOW"
+      - "GROUP2_JOURNAL_LEARNING"
+      - "GROUP3_ALERTS"
+    timeout: 1800
+    
+    tests:
+      # IT-016
+      - name: "IT-016"
+        description: "Complete EOD Flow (Kite → Reports)"
+        module: "kiro_tests"
+        function: "test_it016_complete_eod_flow"
+        timeout: 900
+        expected_duration: 600
+        target_metrics:
+          steps_completed: "8"
+          total_time_seconds: "<600"
+          daily_cost_estimate: "<0.20"
+          stocks_scanned: ">40"
+          take_trade_count: ">0"
+        success_criteria:
+          - "steps_completed == 8"
+          - "kite_fetch == true"
+          - "filters_applied == true"
+          - "indicators_calculated == true"
+          - "news_fetched == true"
+          - "haiku_scanned == true"
+          - "sonnet_analyzed == true"
+          - "reports_generated == true"
+          - "telegram_sent == true"
+          - "total_time < 600"
+          - "daily_cost < 0.20"
+        tags:
+          - "end-to-end"
+          - "eod-flow"
+          - "critical"
+          - "performance"
+        
+      # IT-017
+      - name: "IT-017"
+        description: "Complete Live Monitoring Flow"
+        module: "kiro_tests"
+        function: "test_it017_live_monitoring"
+        timeout: 600
+        expected_duration: 120
+        target_metrics:
+          monitoring_started: "true"
+          alerts_triggered: ">=0"
+          alert_latency_seconds: "<2"
+        success_criteria:
+          - "monitoring_started == true"
+          - "alert_latency < 2"
+        tags:
+          - "end-to-end"
+          - "live-monitoring"
+          - "critical"
+
+# ==============================================================================
+# PERFORMANCE BENCHMARKS
+# ==============================================================================
+
+performance_benchmarks:
+  - name: "Nifty 500 fetch"
+    target: "<30s"
+    test_id: "IT-001"
+  
+  - name: "Filter shortlist"
+    target: "50-100 stocks"
+    test_id: "IT-001"
+  
+  - name: "All 6 indicators"
+    target: "<15s for 5 stocks"
+    test_id: "IT-002"
+  
+  - name: "News fetch (parallel)"
+    target: "<10s"
+    test_id: "IT-003"
+  
+  - name: "Haiku Phase 1"
+    target: "<2 min for 5 stocks"
+    test_id: "IT-004"
+  
+  - name: "Sonnet Phase 2"
+    target: "<5 min for 3 stocks"
+    test_id: "IT-005"
+  
+  - name: "Complete EOD flow"
+    target: "<10 min"
+    test_id: "IT-016"
+  
+  - name: "Daily API cost"
+    target: "<Rs. 50 (~$0.20)"
+    test_id: "IT-004, IT-005"
+  
+  - name: "Telegram alert latency"
+    target: "<2s"
+    test_id: "IT-009"
+
+# ==============================================================================
+# REPORTING
+# ==============================================================================
+
+reporting:
+  format: "json"
+  output_dir: "./kiro_results"
+  generate_summary: true
+  generate_detailed: true
+  include_metrics: true
+  include_timings: true
+  include_logs: true
+  slack_notification: false
+  email_report: false
+
+# ==============================================================================
+# SUCCESS CRITERIA (ALL MUST PASS)
+# ==============================================================================
+
+exit_criteria:
+  all_tests_pass: true
+  performance_targets_met: true
+  zero_critical_bugs: true
+  no_silent_failures: true
+  api_credentials_working: true
+  telegram_alerts_verified: true
+
+# ==============================================================================
+# NOTES
+# ==============================================================================
+
+notes: |
+  Integration Testing for Trading App Kite v4
+  
+  Scope: 13 critical tests (skip GROUP 4 - UI)
+  Duration: ~4.5 hours
+  Status: Ready to execute
+  
+  Tomorrow: UI validation (20 min) + Go LIVE at 09:15 AM

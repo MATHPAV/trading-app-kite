@@ -1,137 +1,80 @@
 """
-Event-based alerts — SL hit, target hit, and entry zone proximity alerts.
+Event Alerts — instant rule-based alerts for live market events.
 
-Entry alerts use tick direction + volume analysis to classify signal strength.
-All alerts have a 30-minute cooldown per symbol to prevent spam.
+Includes entry zone proximity alerts with direction/volume classification,
+SL hit alerts, and target hit alerts.
+
+All alerts have a 30-minute cooldown per symbol.
 """
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
+COOLDOWN_SECONDS: int = 1800  # 30 minutes
 
-# Default proximity threshold: alert when CMP is within this % of entry
-ENTRY_PROXIMITY_PCT: float = 0.5
-
-# Cooldown in seconds (30 minutes)
-COOLDOWN_SECONDS: int = 30 * 60
-
-# Volume thresholds for signal classification
-VOLUME_HIGH_RATIO: float = 1.2
-VOLUME_LOW_RATIO: float = 0.8
-
-
-# ---------------------------------------------------------------------------
-# Data classes
-# ---------------------------------------------------------------------------
+# Module-level cooldown tracking
+_cooldowns: dict[str, float] = {}
 
 
 @dataclass
 class EntryAlert:
     """Represents an entry zone proximity alert."""
-
     symbol: str
     cmp: float
     entry: float
     direction: str          # "Rising" or "Falling"
-    price_change_pct: float  # % change over last 10 ticks
-    volume_ratio: float     # current volume / avg_volume
-    volume_trend: str       # "rising" or "falling"
-    signal: str             # "Strong", "Caution", "Warning", "Neutral"
-    timestamp: datetime = field(default_factory=datetime.now)
+    price_change_pct: float
+    volume_ratio: float
+    volume_trend: str       # "Rising" or "Declining"
+    signal: str             # "Strong" / "Caution" / "Warning" / "Neutral"
+    timestamp: str          # ISO format
 
 
-# ---------------------------------------------------------------------------
-# Cooldown tracking
-# ---------------------------------------------------------------------------
-
-# symbol → last alert timestamp (epoch seconds)
-_cooldown_map: dict[str, float] = {}
-
-# SL/target one-shot tracking: symbol → set of fired event types
-_fired_events: dict[str, set[str]] = {}
+def reset_cooldown(symbol: str) -> None:
+    """Remove symbol from cooldown tracking."""
+    _cooldowns.pop(symbol, None)
 
 
-def reset_cooldowns() -> None:
-    """Reset all cooldown state — useful for testing."""
-    _cooldown_map.clear()
-    _fired_events.clear()
+def reset_all_cooldowns() -> None:
+    """Clear all cooldowns — useful for testing."""
+    _cooldowns.clear()
 
 
 def _is_in_cooldown(symbol: str) -> bool:
-    """Check if a symbol is still in cooldown."""
-    last_fired = _cooldown_map.get(symbol)
-    if last_fired is None:
+    """Check if symbol is still in cooldown."""
+    last = _cooldowns.get(symbol)
+    if last is None:
         return False
-    return (time.time() - last_fired) < COOLDOWN_SECONDS
+    return (time.time() - last) < COOLDOWN_SECONDS
 
 
 def _set_cooldown(symbol: str) -> None:
-    """Record that an alert was just fired for this symbol."""
-    _cooldown_map[symbol] = time.time()
+    """Record that an alert was just fired."""
+    _cooldowns[symbol] = time.time()
+
+
+def _classify_signal(direction: str, volume_ratio: float) -> str:
+    """Classify signal based on direction and volume ratio."""
+    if direction == "Rising" and volume_ratio > 1.2:
+        return "Strong"
+    elif direction == "Rising" and volume_ratio < 0.8:
+        return "Caution"
+    elif direction == "Falling" and volume_ratio > 1.2:
+        return "Warning"
+    elif direction == "Falling" and volume_ratio < 0.8:
+        return "Neutral"
+    else:
+        # Between 0.8 and 1.2 — use direction
+        return "Caution" if direction == "Rising" else "Neutral"
 
 
 # ---------------------------------------------------------------------------
-# SL / Target alerts (fire once only)
-# ---------------------------------------------------------------------------
-
-
-def check_sl_hit(position: dict, live_price: float) -> bool:
-    """
-    Return True if CMP has crossed below SL.
-
-    Fires only once per symbol — subsequent calls return False.
-
-    Args:
-        position: dict with keys "symbol" and "sl"
-        live_price: current market price
-    """
-    symbol = position["symbol"]
-    sl = position["sl"]
-
-    events = _fired_events.setdefault(symbol, set())
-    if "sl_hit" in events:
-        return False
-
-    if live_price < sl:
-        events.add("sl_hit")
-        return True
-    return False
-
-
-def check_target_hit(position: dict, live_price: float) -> bool:
-    """
-    Return True if CMP has crossed above T1 or T2.
-
-    Fires only once per symbol — subsequent calls return False.
-
-    Args:
-        position: dict with keys "symbol", "t1", and optionally "t2"
-        live_price: current market price
-    """
-    symbol = position["symbol"]
-    t1 = position.get("t1", float("inf"))
-    t2 = position.get("t2", float("inf"))
-
-    events = _fired_events.setdefault(symbol, set())
-    if "target_hit" in events:
-        return False
-
-    if live_price >= t1 or live_price >= t2:
-        events.add("target_hit")
-        return True
-    return False
-
-
-# ---------------------------------------------------------------------------
-# Entry zone alert
+# Entry alert
 # ---------------------------------------------------------------------------
 
 
@@ -139,62 +82,59 @@ def check_entry_alert(
     symbol: str,
     cmp: float,
     entry: float,
-    tick_buffer: list[float],
+    tick_buffer: list[dict],
     avg_volume: float,
-    current_volume: Optional[float] = None,
-    proximity_pct: float = ENTRY_PROXIMITY_PCT,
+    proximity_pct: float = 0.5,
 ) -> Optional[EntryAlert]:
     """
-    Check if CMP is within proximity of entry and classify the signal.
+    Check if CMP is within proximity of entry and classify signal.
 
     Args:
-        symbol:        Trading symbol, e.g. "RELIANCE"
+        symbol:        Trading symbol
         cmp:           Current market price
         entry:         Target entry price
-        tick_buffer:   Last 10 tick prices (oldest first)
-        avg_volume:    20-day average volume
-        current_volume: Current session volume (defaults to avg_volume if None)
-        proximity_pct: Alert threshold as % distance from entry (default 0.5%)
+        tick_buffer:   List of dicts with {price, volume, timestamp}
+        avg_volume:    20-day average daily volume
+        proximity_pct: Alert threshold (default 0.5%)
 
     Returns:
         EntryAlert if conditions met and not in cooldown, else None.
     """
-    # 1. Check proximity — within proximity_pct of entry
+    # Check proximity
     distance_pct = abs(cmp - entry) / entry * 100
     if distance_pct > proximity_pct:
         return None
 
-    # 2. Check cooldown
+    # Check cooldown
     if _is_in_cooldown(symbol):
-        logger.debug("%s: entry alert in cooldown — skipping", symbol)
         return None
 
-    # 3. Calculate direction from tick buffer
+    # Calculate direction from tick buffer
     if len(tick_buffer) < 2:
         direction = "Rising"
         price_change_pct = 0.0
     else:
-        first = tick_buffer[0]
-        last = tick_buffer[-1]
-        price_change_pct = ((last - first) / first) * 100 if first != 0 else 0.0
-        direction = "Rising" if price_change_pct >= 0 else "Falling"
+        ref_idx = max(0, len(tick_buffer) - 10)
+        price_5_min_ago = tick_buffer[ref_idx]["price"]
+        price_change_pct = ((cmp - price_5_min_ago) / price_5_min_ago * 100) if price_5_min_ago else 0.0
+        direction = "Rising" if cmp >= price_5_min_ago else "Falling"
 
-    # 4. Calculate volume ratio
-    vol = current_volume if current_volume is not None else avg_volume
-    volume_ratio = vol / avg_volume if avg_volume > 0 else 1.0
-    volume_trend = "rising" if volume_ratio >= 1.0 else "falling"
-
-    # 5. Classify signal
-    if direction == "Rising" and volume_ratio > VOLUME_HIGH_RATIO:
-        signal = "Strong"
-    elif direction == "Rising" and volume_ratio < VOLUME_LOW_RATIO:
-        signal = "Caution"
-    elif direction == "Falling" and volume_ratio > VOLUME_HIGH_RATIO:
-        signal = "Warning"
+    # Calculate volume ratio
+    if avg_volume > 0 and tick_buffer:
+        recent_ticks = tick_buffer[-10:] if len(tick_buffer) >= 10 else tick_buffer
+        recent_volume = sum(t.get("volume", 0) for t in recent_ticks)
+        # Normalize: avg_volume is daily, divide by 375 (minutes in trading day) * 10 ticks
+        expected_volume = (avg_volume / 375) * len(recent_ticks)
+        volume_ratio = recent_volume / expected_volume if expected_volume > 0 else 1.0
     else:
-        signal = "Neutral"
+        volume_ratio = 1.0
 
-    # 6. Set cooldown and return alert
+    volume_trend = "Rising" if volume_ratio > 1.0 else "Declining"
+
+    # Classify signal
+    signal = _classify_signal(direction, volume_ratio)
+
+    # Set cooldown
     _set_cooldown(symbol)
 
     return EntryAlert(
@@ -206,7 +146,30 @@ def check_entry_alert(
         volume_ratio=round(volume_ratio, 2),
         volume_trend=volume_trend,
         signal=signal,
+        timestamp=datetime.now().isoformat(),
     )
+
+
+# ---------------------------------------------------------------------------
+# SL / Target checks
+# ---------------------------------------------------------------------------
+
+
+def check_sl_hit(symbol: str, cmp: float, sl: float) -> bool:
+    """Return True if CMP has crossed below SL."""
+    return cmp <= sl
+
+
+def check_target_hit(symbol: str, cmp: float, t1: float, t2: float = None) -> Optional[str]:
+    """
+    Return "T2" if cmp >= t2, "T1" if cmp >= t1, else None.
+    T2 checked first (higher priority).
+    """
+    if t2 and cmp >= t2:
+        return "T2"
+    if cmp >= t1:
+        return "T1"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -214,57 +177,71 @@ def check_entry_alert(
 # ---------------------------------------------------------------------------
 
 
-def format_event_alert(event_type: str, symbol: str, cmp: float, level: float) -> str:
-    """Format an SL/target event alert for Telegram."""
-    if event_type == "sl_hit":
-        return (
-            f"🔴 SL HIT — {symbol}\n"
-            f"CMP ₹{cmp:.0f} crossed below SL ₹{level:.0f}\n"
-            f"Action required now"
-        )
-    elif event_type == "target_hit":
-        return (
-            f"🟢 TARGET HIT — {symbol}\n"
-            f"CMP ₹{cmp:.0f} crossed above Target ₹{level:.0f}\n"
-            f"Consider booking profits"
-        )
-    return f"⚪ EVENT — {symbol} CMP ₹{cmp:.0f} Level ₹{level:.0f}"
-
-
 def format_entry_alert(alert: EntryAlert) -> str:
-    """Format an entry zone alert for Telegram based on signal strength."""
-    proximity = round(abs(alert.cmp - alert.entry) / alert.entry * 100, 2)
+    """Format entry alert for Telegram (HTML parse mode)."""
+    proximity = abs(alert.cmp - alert.entry) / alert.entry * 100
     dir_arrow = "↑" if alert.direction == "Rising" else "↓"
-    dir_sign = "+" if alert.price_change_pct >= 0 else ""
-    vol_icon = "✅" if alert.volume_trend == "rising" else "⚠️"
+    sign = "+" if alert.price_change_pct >= 0 else ""
+    vol_icon = "✅" if alert.volume_trend == "Rising" else "❌"
 
     if alert.signal == "Strong":
-        emoji = "📈"
-        label = "ENTRY ZONE"
-        signal_text = "Strong — breakout likely"
-        action = "Watch for entry"
+        return (
+            f"📈 <b>ENTRY ZONE — {alert.symbol}</b>\n"
+            f"CMP ₹{alert.cmp:.0f} → Entry ₹{alert.entry:.0f} ({proximity:.2f}% away)\n"
+            f"Direction: Rising {dir_arrow} ({sign}{alert.price_change_pct:.2f}% last 5 min)\n"
+            f"Volume: {alert.volume_ratio:.1f}x average — rising {vol_icon}\n"
+            f"Signal: <b>Strong</b> — breakout likely\n"
+            f"Action: Watch for entry"
+        )
     elif alert.signal == "Caution":
-        emoji = "⚠️"
-        label = "ENTRY ZONE"
-        signal_text = "Weak — low conviction breakout"
-        action = "Wait for volume confirmation"
+        return (
+            f"⚠️ <b>ENTRY ZONE — {alert.symbol}</b>\n"
+            f"CMP ₹{alert.cmp:.0f} → Entry ₹{alert.entry:.0f} ({proximity:.2f}% away)\n"
+            f"Direction: {alert.direction} {dir_arrow}\n"
+            f"Volume: {alert.volume_ratio:.1f}x average — {alert.volume_trend.lower()} {vol_icon}\n"
+            f"Signal: <b>Caution</b> — low conviction breakout\n"
+            f"Action: Wait for volume confirmation"
+        )
     elif alert.signal == "Warning":
-        emoji = "🔴"
-        label = "ENTRY BREAK"
-        signal_text = "Thesis breaking — do not enter"
-        action = "Remove from watchlist"
+        return (
+            f"🔴 <b>ENTRY BREAK — {alert.symbol}</b>\n"
+            f"CMP ₹{alert.cmp:.0f} falling through entry ₹{alert.entry:.0f}\n"
+            f"Direction: Falling {dir_arrow} ({sign}{alert.price_change_pct:.2f}% last 5 min)\n"
+            f"Volume: {alert.volume_ratio:.1f}x average — rising\n"
+            f"Signal: <b>Warning</b> — thesis breaking\n"
+            f"Action: Do not enter"
+        )
     else:  # Neutral
-        emoji = "⚪"
-        label = "ENTRY ZONE"
-        signal_text = "Neutral — wait for direction"
-        action = "Monitor closely"
+        return (
+            f"⚪ <b>ENTRY ZONE — {alert.symbol}</b>\n"
+            f"CMP ₹{alert.cmp:.0f} → Entry ₹{alert.entry:.0f} ({proximity:.2f}% away)\n"
+            f"Direction: Falling {dir_arrow}\n"
+            f"Volume: {alert.volume_ratio:.1f}x average — declining\n"
+            f"Signal: <b>Neutral</b> — wait for direction\n"
+            f"Action: Monitor closely"
+        )
 
+
+def format_sl_alert(symbol: str, cmp: float, sl: float) -> str:
+    """Format SL hit alert for Telegram."""
     return (
-        f"{emoji} {label} — {alert.symbol}\n"
-        f"CMP ₹{alert.cmp:.0f} → Entry ₹{alert.entry:.0f} ({proximity}% away)\n"
-        f"Direction: {alert.direction} {dir_arrow} "
-        f"({dir_sign}{alert.price_change_pct}% last 5 min)\n"
-        f"Volume: {alert.volume_ratio}x average — {alert.volume_trend} {vol_icon}\n"
-        f"Signal: {signal_text}\n"
-        f"Action: {action}"
+        f"🔴 <b>SL HIT — {symbol}</b>\n"
+        f"CMP ₹{cmp:.0f} crossed below SL ₹{sl:.0f}\n"
+        f"<b>Action required now</b>"
+    )
+
+
+def format_target_alert(
+    symbol: str,
+    cmp: float,
+    target_level: str,
+    target_price: float,
+    next_target: float = None,
+) -> str:
+    """Format target hit alert for Telegram."""
+    next_line = f"\nNext target: ₹{next_target:.0f}" if next_target else ""
+    return (
+        f"🎯 <b>{target_level} HIT — {symbol}</b>\n"
+        f"CMP ₹{cmp:.0f} crossed above {target_level} ₹{target_price:.0f}\n"
+        f"Consider booking partial profits{next_line}"
     )
