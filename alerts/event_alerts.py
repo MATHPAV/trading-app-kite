@@ -179,14 +179,17 @@ def check_target_hit(symbol: str, cmp: float, t1: float, t2: float = None) -> Op
 
 def format_entry_alert(alert: EntryAlert) -> str:
     """Format entry alert for Telegram (HTML parse mode)."""
+    from sector_map import get_sector
+
     proximity = abs(alert.cmp - alert.entry) / alert.entry * 100
     dir_arrow = "↑" if alert.direction == "Rising" else "↓"
     sign = "+" if alert.price_change_pct >= 0 else ""
     vol_icon = "✅" if alert.volume_trend == "Rising" else "❌"
+    sector = get_sector(alert.symbol)
 
     if alert.signal == "Strong":
         return (
-            f"📈 <b>ENTRY ZONE — {alert.symbol}</b>\n"
+            f"📈 <b>ENTRY ZONE — {alert.symbol}</b> [{sector}]\n"
             f"CMP ₹{alert.cmp:.0f} → Entry ₹{alert.entry:.0f} ({proximity:.2f}% away)\n"
             f"Direction: Rising {dir_arrow} ({sign}{alert.price_change_pct:.2f}% last 5 min)\n"
             f"Volume: {alert.volume_ratio:.1f}x average — rising {vol_icon}\n"
@@ -195,7 +198,7 @@ def format_entry_alert(alert: EntryAlert) -> str:
         )
     elif alert.signal == "Caution":
         return (
-            f"⚠️ <b>ENTRY ZONE — {alert.symbol}</b>\n"
+            f"⚠️ <b>ENTRY ZONE — {alert.symbol}</b> [{sector}]\n"
             f"CMP ₹{alert.cmp:.0f} → Entry ₹{alert.entry:.0f} ({proximity:.2f}% away)\n"
             f"Direction: {alert.direction} {dir_arrow}\n"
             f"Volume: {alert.volume_ratio:.1f}x average — {alert.volume_trend.lower()} {vol_icon}\n"
@@ -204,7 +207,7 @@ def format_entry_alert(alert: EntryAlert) -> str:
         )
     elif alert.signal == "Warning":
         return (
-            f"🔴 <b>ENTRY BREAK — {alert.symbol}</b>\n"
+            f"🔴 <b>ENTRY BREAK — {alert.symbol}</b> [{sector}]\n"
             f"CMP ₹{alert.cmp:.0f} falling through entry ₹{alert.entry:.0f}\n"
             f"Direction: Falling {dir_arrow} ({sign}{alert.price_change_pct:.2f}% last 5 min)\n"
             f"Volume: {alert.volume_ratio:.1f}x average — rising\n"
@@ -213,7 +216,7 @@ def format_entry_alert(alert: EntryAlert) -> str:
         )
     else:  # Neutral
         return (
-            f"⚪ <b>ENTRY ZONE — {alert.symbol}</b>\n"
+            f"⚪ <b>ENTRY ZONE — {alert.symbol}</b> [{sector}]\n"
             f"CMP ₹{alert.cmp:.0f} → Entry ₹{alert.entry:.0f} ({proximity:.2f}% away)\n"
             f"Direction: Falling {dir_arrow}\n"
             f"Volume: {alert.volume_ratio:.1f}x average — declining\n"
@@ -224,8 +227,10 @@ def format_entry_alert(alert: EntryAlert) -> str:
 
 def format_sl_alert(symbol: str, cmp: float, sl: float) -> str:
     """Format SL hit alert for Telegram."""
+    from sector_map import get_sector
+    sector = get_sector(symbol)
     return (
-        f"🔴 <b>SL HIT — {symbol}</b>\n"
+        f"🔴 <b>SL HIT — {symbol}</b> [{sector}]\n"
         f"CMP ₹{cmp:.0f} crossed below SL ₹{sl:.0f}\n"
         f"<b>Action required now</b>"
     )
@@ -237,11 +242,18 @@ def format_target_alert(
     target_level: str,
     target_price: float,
     next_target: float = None,
+    entry_price: float = None,
 ) -> str:
     """Format target hit alert for Telegram."""
+    from sector_map import get_sector
+    sector = get_sector(symbol)
+    upside_str = ""
+    if entry_price and target_price:
+        upside_pct = (target_price - entry_price) / entry_price * 100
+        upside_str = f" ({upside_pct:.1f}% from entry)"
     next_line = f"\nNext target: ₹{next_target:.0f}" if next_target else ""
     return (
-        f"🎯 <b>{target_level} HIT — {symbol}</b>\n"
-        f"CMP ₹{cmp:.0f} crossed above {target_level} ₹{target_price:.0f}\n"
+        f"🎯 <b>{target_level} HIT — {symbol}</b> [{sector}]\n"
+        f"CMP ₹{cmp:.0f} crossed above {target_level} ₹{target_price:.0f}{upside_str}\n"
         f"Consider booking partial profits{next_line}"
     )

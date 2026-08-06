@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any, Optional
 
 from alerts.telegram_bot import send_message
+from sector_map import get_sector
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def format_morning_brief(
         if "updated_sl" in result and result["updated_sl"]:
             sl_line = f" | SL ₹{result['updated_sl']:.0f}"
 
-        lines.append(f"<b>{symbol}</b> — {recommendation}")
+        lines.append(f"<b>{symbol}</b> [{get_sector(symbol)}] — {recommendation}")
         if cmp:
             lines.append(f"CMP ₹{cmp:.0f}{entry_line}{sl_line}")
         if reason:
@@ -73,30 +74,44 @@ def format_evening_summary(
         date_str = date.today().strftime("%d %b %Y")
 
     total = len(haiku_results)
-    take_trade = [s for s, r in haiku_results.items() if r.get("verdict") == "TAKE TRADE"]
-    wait = [s for s, r in haiku_results.items() if r.get("verdict") == "WAIT"]
+
+    # Merge results to get true final verdicts (Sonnet takes precedence)
+    merged = {}
+    for sym, r in haiku_results.items():
+        merged[sym] = r.copy()
+        if sym in sonnet_results:
+            merged[sym].update(sonnet_results[sym])
+
+    take_trade = [s for s, r in merged.items() if r.get("verdict") == "TAKE TRADE"]
+    wait = [s for s, r in merged.items() if r.get("verdict") in ("WAIT", "WATCH")]
 
     pnl_sign = "+" if portfolio_pnl >= 0 else ""
     lines = [
         f"📋 <b>EOD Summary — {date_str}</b>",
-        f"Scan: {total} stocks | ✅ Take Trade: {len(take_trade)} | ⏳ Wait: {len(wait)}",
+        f"Scan: {total} stocks | ✅ Take Trade: {len(take_trade)} | ⏳ Wait/Watch: {len(wait)}",
         f"Portfolio P&L: {pnl_sign}₹{portfolio_pnl:,.0f}",
     ]
 
     if take_trade:
         lines.append("\n<b>Take Trade:</b>")
         for sym in take_trade:
-            r = sonnet_results.get(sym, haiku_results.get(sym, {}))
+            r = merged[sym]
             pattern = r.get("pattern", "")
             score = r.get("score", 0)
-            lines.append(f"• {sym} — {pattern} | Score: {score}/10")
+            entry = r.get("entry", r.get("trade_setup", {}).get("entry", "—"))
+            sl = r.get("sl", r.get("trade_setup", {}).get("sl", "—"))
+            t1 = r.get("t1", r.get("trade_setup", {}).get("t1", "—"))
+            sector = get_sector(sym)
+            lines.append(f"• <b>{sym}</b> [{sector}] — Score: {score}/10 | Entry: ₹{entry} | SL: ₹{sl} | T1: ₹{t1}")
 
     if wait:
-        lines.append("\n<b>Wait:</b>")
-        for sym in wait:
-            r = sonnet_results.get(sym, haiku_results.get(sym, {}))
+        lines.append("\n<b>Wait / Watch:</b>")
+        for sym in wait[:10]:  # Limit top 10 wait/watch
+            r = merged[sym]
             pattern = r.get("pattern", "")
-            lines.append(f"• {sym} — {pattern}")
+            score = r.get("score", 0)
+            sector = get_sector(sym)
+            lines.append(f"• <b>{sym}</b> [{sector}] — {pattern} (Score: {score}/10)")
 
     return "\n".join(lines)
 

@@ -12,6 +12,8 @@ from typing import Any
 import config
 from scanner.prompt_builder import build_sonnet_prompt
 from scanner.haiku_scanner import _strip_json_fences, estimate_cost
+from scanner.post_validator import validate_sonnet_result
+from news.finnhub_client import get_stock_news, format_for_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +52,15 @@ def deep_dive(
     Returns:
         Tuple of (result_dict, cost_usd)
     """
+    news_context = stock_data.get("_news_context", "")
+    if not news_context:
+        try:
+            news_items = get_stock_news(symbol, limit=3)
+            news_context = format_for_prompt(news_items)
+        except Exception as exc:
+            logger.warning("%s: Sonnet news auto-fetch failed — %s", symbol, exc)
+            news_context = "NEWS: No recent (<=48h) stock news found."
+
     messages = build_sonnet_prompt(
         symbol=symbol,
         stock_data=stock_data,
@@ -58,6 +69,7 @@ def deep_dive(
         market_context=market_context,
         personal_edge=personal_edge,
         today_is_partial=today_is_partial,
+        news_context=news_context,
     )
 
     system_content = messages[0]["content"]
@@ -67,6 +79,7 @@ def deep_dive(
         model=SONNET_MODEL,
         max_tokens=SONNET_MAX_TOKENS,
         temperature=0,
+        cache_control={"type": "ephemeral"},
         system=system_content,
         messages=[{"role": "user", "content": user_content}],
     )
@@ -77,16 +90,46 @@ def deep_dive(
     try:
         result = json.loads(cleaned)
     except json.JSONDecodeError:
-        logger.warning("%s: failed to parse Sonnet JSON response", symbol)
-        result = {
-            "symbol": symbol,
-            "score": 0,
-            "verdict": "SKIP",
-            "error": "JSON parse failed",
-            "raw_response": raw_text[:500],
-        }
+        # Retry: extract JSON more aggressively
+        retry_success = False
+        first_brace = raw_text.find("{")
+        last_brace = raw_text.rfind("}")
+        if first_brace != -1 and last_brace > first_brace:
+            try:
+                result = json.loads(raw_text[first_brace:last_brace + 1])
+                retry_success = True
+                logger.info("%s: Sonnet JSON retry succeeded", symbol)
+            except json.JSONDecodeError:
+                pass
+
+        if not retry_success:
+            logger.warning("%s: Sonnet JSON parse failed | Raw: %s", symbol, raw_text[:300])
+            result = {
+                "symbol": symbol,
+                "score": 0,
+                "verdict": "SKIP",
+                "error": "JSON parse failed",
+                "raw_response": raw_text[:500],
+            }
 
     result["symbol"] = symbol
+
+    # Normalise Sonnet verdict — it must output TAKE TRADE, WAIT, or SKIP only
+    if "verdict" in result:
+        raw_verdict = str(result["verdict"]).strip().upper()
+        if raw_verdict in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY", "ENTRY", "YES"):
+            result["verdict"] = "TAKE TRADE"
+        elif raw_verdict in ("WAIT", "WATCH", "HOLD", "MONITOR"):
+            result["verdict"] = "WATCH"
+        elif raw_verdict in ("SKIP", "AVOID", "NO", "REJECT", "SELL"):
+            result["verdict"] = "SKIP"
+        elif raw_verdict in ("SONNET_REVIEW", "SONNET REVIEW", "REVIEW"):
+            # Sonnet echoed the input — malformed response, treat as WATCH (not confirmed)
+            result["verdict"] = "WATCH"
+            result["verdict_note"] = "Sonnet echoed input verdict instead of deciding — defaulted to WATCH"
+        else:
+            result["verdict"] = "WATCH"
+            result["verdict_note"] = f"Unknown verdict '{raw_verdict}' — defaulted to WATCH"
 
     # Validate required fields — fill missing with None to prevent downstream crashes
     _REQUIRED_SONNET_FIELDS = ["entry", "sl", "t1", "t2", "rr_ratio", "summary"]
@@ -114,6 +157,9 @@ def deep_dive(
         cache_read_tokens=cache_read,
         cache_write_tokens=cache_write,
     )
+
+    # Run post-validator hard gates (target gain >= 2.5%, depth <= 6%, R:R >= 2.0, direction contradiction)
+    result = validate_sonnet_result(symbol, result, stock_data)
 
     logger.info(
         "%s: Sonnet deep dive — score=%.1f verdict=%s cost=$%.5f",

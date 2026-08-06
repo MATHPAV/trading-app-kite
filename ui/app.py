@@ -13,13 +13,15 @@ Layout matches the TradeAI v4.0 design:
 """
 
 import sys
-from datetime import datetime
+import time as _time
+from datetime import datetime, time as dt_time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import streamlit as st
 from dotenv import load_dotenv
+from streamlit_autorefresh import st_autorefresh
 
 load_dotenv()
 
@@ -41,76 +43,85 @@ st.set_page_config(
 st.markdown("""
 <style>
 /* ═══════════════════════════════════════════════════════════════
-   THEME: Zerodha Kite Dark — Clean, minimal, Indian market
-   Background: #1b1b1b | Cards: #262626 | Accent: #00bcd4 (teal)
-   Positive: #4caf50 | Negative: #f44336 | Text: #f5f5f5
+   THEME: Slate Terminal — Dark utility palette for trading terminal
+   Background: #0a0f14 | Surface: #111b24 | Text: #eaf7ef
+   Primary: #7ee081 | Secondary: #2fc9b8 | Accent: #ffb703
+   Positive: #7ee081 | Negative: #f87171 | Muted: #8ba39b
+   Border: #253340
    ═══════════════════════════════════════════════════════════════ */
 
 /* Global */
-.stApp { background: #1b1b1b; color: #f5f5f5; font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.stApp { background: #0a0f14; color: #eaf7ef; font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif; }
 [data-testid="stMainBlockContainer"] { padding: 0.5rem 1.5rem; }
+
+/* Force consistent font across all elements */
+.stApp h1, .stApp h2, .stApp h3, .stApp h4 {
+    font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+    letter-spacing: -0.3px;
+    color: #eaf7ef;
+}
 
 /* Top bar */
 .top-bar {
     display: flex; align-items: center; gap: 1.5rem;
-    padding: 0.8rem 1.5rem; background: #212121;
-    border-bottom: 1px solid #333; margin: -0.5rem -1.5rem 1rem -1.5rem;
+    padding: 0.8rem 1.5rem; background: #111b24;
+    border-bottom: 1px solid #253340; margin: -0.5rem -1.5rem 1rem -1.5rem;
 }
-.top-bar .logo { font-size: 1.4rem; font-weight: 700; color: #fff; letter-spacing: -0.5px; }
-.top-bar .logo span { color: #00bcd4; }
-.top-bar .version { color: #757575; font-size: 0.75rem; }
+.top-bar .logo { font-size: 1.4rem; font-weight: 700; color: #eaf7ef; letter-spacing: -0.5px; }
+.top-bar .logo span { color: #7ee081; }
+.top-bar .version { color: #8ba39b; font-size: 0.75rem; }
 
 /* Chips */
 .chip { display: inline-block; padding: 0.35rem 0.9rem; border-radius: 4px; font-size: 0.8rem; font-weight: 600; }
-.chip-green { background: #1b5e20; color: #4caf50; border: 1px solid #4caf50; }
-.chip-red { background: #4a0000; color: #f44336; border: 1px solid #f44336; }
-.chip-grey { background: #333; color: #e0e0e0; border: 1px solid #555; }
+.chip-green { background: #112e1a; color: #7ee081; border: 1px solid #7ee081; }
+.chip-red { background: #2a1010; color: #f87171; border: 1px solid #f87171; }
+.chip-grey { background: #111b24; color: #eaf7ef; border: 1px solid #253340; }
 
 /* TABS */
-[data-testid="stTabs"] [data-baseweb="tab-list"] { gap: 0; border-bottom: 2px solid #333; background: #212121; }
+[data-testid="stTabs"] [data-baseweb="tab-list"] { gap: 0; border-bottom: 2px solid #253340; background: #111b24; }
 [data-testid="stTabs"] button[data-baseweb="tab"] {
-    color: #bdbdbd !important; font-weight: 600 !important; font-size: 0.88rem !important;
+    color: #8ba39b !important; font-weight: 600 !important; font-size: 0.88rem !important;
     padding: 0.75rem 1.3rem !important; border-bottom: 3px solid transparent !important;
     background: transparent !important; transition: all 0.2s ease;
 }
-[data-testid="stTabs"] button[data-baseweb="tab"]:hover { color: #fff !important; background: #2a2a2a !important; }
-[data-testid="stTabs"] button[aria-selected="true"] { color: #00bcd4 !important; border-bottom: 3px solid #00bcd4 !important; }
+[data-testid="stTabs"] button[data-baseweb="tab"]:hover { color: #eaf7ef !important; background: #1a2a36 !important; }
+[data-testid="stTabs"] button[aria-selected="true"] { color: #7ee081 !important; border-bottom: 3px solid #7ee081 !important; }
 
 /* File uploader */
-[data-testid="stFileUploader"] { border: 2px dashed #00bcd4 !important; border-radius: 8px !important; padding: 1.2rem !important; background: #262626 !important; }
-[data-testid="stFileUploader"] label { color: #f5f5f5 !important; font-weight: 600 !important; }
-[data-testid="stFileUploader"] small { color: #9e9e9e !important; }
-[data-testid="stFileUploader"] button { background: #00bcd4 !important; color: #000 !important; font-weight: 700 !important; }
+[data-testid="stFileUploader"] { border: 2px dashed #2fc9b8 !important; border-radius: 8px !important; padding: 1.2rem !important; background: #111b24 !important; }
+[data-testid="stFileUploader"] label { color: #eaf7ef !important; font-weight: 600 !important; }
+[data-testid="stFileUploader"] small { color: #8ba39b !important; }
+[data-testid="stFileUploader"] button { background: #2fc9b8 !important; color: #0a0f14 !important; font-weight: 700 !important; }
 
 /* Buttons */
-.stButton > button[kind="primary"] { background: #00bcd4 !important; color: #000 !important; font-weight: 700 !important; border: none !important; border-radius: 4px !important; }
-.stButton > button[kind="primary"]:hover { background: #00acc1 !important; }
-.stButton > button[kind="secondary"], .stButton > button:not([kind="primary"]) { background: #333 !important; color: #f5f5f5 !important; border: 1px solid #555 !important; font-weight: 600 !important; }
-.stButton > button:not([kind="primary"]):hover { background: #444 !important; border-color: #00bcd4 !important; }
+.stButton > button[kind="primary"] { background: #7ee081 !important; color: #0a0f14 !important; font-weight: 700 !important; border: none !important; border-radius: 4px !important; }
+.stButton > button[kind="primary"]:hover { background: #6bd06e !important; }
+.stButton > button[kind="secondary"], .stButton > button:not([kind="primary"]) { background: #111b24 !important; color: #eaf7ef !important; border: 1px solid #253340 !important; font-weight: 600 !important; }
+.stButton > button:not([kind="primary"]):hover { background: #1a2a36 !important; border-color: #7ee081 !important; }
 
 /* Headers */
-h1 { color: #fff !important; font-weight: 700 !important; }
-h2 { color: #f5f5f5 !important; font-weight: 700 !important; font-size: 1.3rem !important; }
-h3 { color: #e0e0e0 !important; font-weight: 600 !important; font-size: 1.05rem !important; }
+h1 { color: #eaf7ef !important; font-weight: 700 !important; }
+h2 { color: #eaf7ef !important; font-weight: 700 !important; font-size: 1.3rem !important; }
+h3 { color: #eaf7ef !important; font-weight: 600 !important; font-size: 1.05rem !important; }
 
 /* Metrics */
-[data-testid="stMetricValue"] { color: #fff !important; font-weight: 700 !important; }
-[data-testid="stMetricLabel"] { color: #9e9e9e !important; }
+[data-testid="stMetricValue"] { color: #eaf7ef !important; font-weight: 700 !important; }
+[data-testid="stMetricLabel"] { color: #8ba39b !important; }
 
 /* Alerts */
-.stAlert { background: #262626 !important; border: 1px solid #333 !important; border-radius: 6px !important; }
+.stAlert { background: #111b24 !important; border: 1px solid #253340 !important; border-radius: 6px !important; }
 
 /* Inputs */
 [data-testid="stSlider"] label, [data-testid="stSelectbox"] label,
 [data-testid="stTextInput"] label, [data-testid="stNumberInput"] label,
-[data-testid="stDateInput"] label, [data-testid="stTextArea"] label { color: #e0e0e0 !important; }
+[data-testid="stDateInput"] label, [data-testid="stTextArea"] label { color: #eaf7ef !important; }
 
 /* Expanders */
-[data-testid="stExpander"] { background: #262626 !important; border: 1px solid #333 !important; border-radius: 6px !important; }
-[data-testid="stExpander"] summary { color: #f5f5f5 !important; font-weight: 600 !important; }
+[data-testid="stExpander"] { background: #111b24 !important; border: 1px solid #253340 !important; border-radius: 6px !important; }
+[data-testid="stExpander"] summary { color: #eaf7ef !important; font-weight: 600 !important; }
 
 /* Dividers */
-hr { border-color: #333 !important; }
+hr { border-color: #253340 !important; }
 
 /* Hide streamlit chrome */
 #MainMenu { visibility: hidden; }
@@ -147,26 +158,27 @@ kite_status = "connected" if kite_connected else "disconnected"
 kite_color = "#4ade80" if kite_connected else "#f87171"
 
 # Fetch live market data for top bar
-nifty_chip = "□ Nifty 50 — loading"
+nifty_chip = "NIFTY — loading"
 nifty_chip_class = "chip-grey"
-banknifty_chip = "□ Bank Nifty — loading"
+nifty_price = ""
+banknifty_chip = "BANKNIFTY — loading"
 banknifty_chip_class = "chip-grey"
 vix_display = "VIX —"
+market_state = "MARKET CLOSED · closing prices" if not (dt_time(9, 15) <= datetime.now().time() <= dt_time(15, 30)) else "LIVE"
+market_state_color = "#888" if "CLOSED" in market_state else "#4caf50"
 
 try:
     if kite_connected:
         nifty_q = handler.get_quote("NIFTY 50")
         nifty_change = ((nifty_q["ltp"] - nifty_q["close"]) / nifty_q["close"]) * 100 if nifty_q["close"] else 0
-        nifty_dir = "bullish" if nifty_change > 0.3 else "bearish" if nifty_change < -0.3 else "flat"
-        nifty_chip = f"□ Nifty 50 — {nifty_dir}"
-        nifty_chip_class = "chip-green" if nifty_dir == "bullish" else "chip-red" if nifty_dir == "bearish" else "chip-grey"
+        nifty_price = f"NIFTY {nifty_q['ltp']:,.2f} {nifty_change:+.2f}%"
+        nifty_chip_class = "chip-green" if nifty_change > 0.3 else "chip-red" if nifty_change < -0.3 else "chip-grey"
 
         try:
             bn_q = handler.get_quote("NIFTY BANK")
             bn_change = ((bn_q["ltp"] - bn_q["close"]) / bn_q["close"]) * 100 if bn_q["close"] else 0
-            bn_dir = "bullish" if bn_change > 0.3 else "bearish" if bn_change < -0.3 else "flat"
-            banknifty_chip = f"□ Bank Nifty — {bn_dir}"
-            banknifty_chip_class = "chip-green" if bn_dir == "bullish" else "chip-red" if bn_dir == "bearish" else "chip-grey"
+            banknifty_chip = f"BANKNIFTY {bn_q['ltp']:,.0f} {bn_change:+.2f}%"
+            banknifty_chip_class = "chip-green" if bn_change > 0.3 else "chip-red" if bn_change < -0.3 else "chip-grey"
         except Exception:
             pass
 
@@ -181,10 +193,12 @@ except Exception:
 st.markdown(f"""
 <div class="top-bar">
     <div><span class="logo">Trade<span>AI</span></span><br><span class="version">v4.0</span></div>
-    <span class="chip {nifty_chip_class}">{nifty_chip}</span>
+    <span class="chip {nifty_chip_class}">{nifty_price if nifty_price else nifty_chip}</span>
     <span class="chip {banknifty_chip_class}">{banknifty_chip}</span>
     <span class="chip chip-grey">{vix_display}</span>
-    <span style="margin-left:auto; color:{kite_color};">Kite {kite_status}</span>
+    <span style="color:{market_state_color};font-size:0.75rem;margin-left:0.5rem;">{market_state}</span>
+    <span style="color:#888;font-size:0.75rem;">{datetime.now().strftime('%H:%M')}</span>
+    <span style="margin-left:auto; color:{kite_color};">Kite</span>
 </div>
 """, unsafe_allow_html=True)
 
@@ -194,17 +208,16 @@ st.markdown(f"""
 
 take_count = sum(1 for r in st.session_state.scan_results.values() if r.get("verdict") == "TAKE TRADE")
 wait_count = sum(1 for r in st.session_state.scan_results.values() if r.get("verdict") == "WAIT")
-scanner_count = len(st.session_state.scan_results)
+act_count = take_count + wait_count
 
 tab_labels = [
-    "Watchlist",
-    f"Scanner {'❽' if scanner_count else ''}",
-    f"Take trade {'❺' if take_count else ''}",
-    f"Wait {'❸' if wait_count else ''}",
+    f"Watchlist {len(st.session_state.get('scan_results', {}))}".strip(),
+    "Scanner",
+    f"Act {act_count}" if act_count else "Act",
+    "Market",
+    "Charts",
     "Journal",
-    "Position sizing",
     "Reports",
-    "📊 Live Monitor",
 ]
 
 tabs = st.tabs(tab_labels)
@@ -218,25 +231,139 @@ with tabs[1]:
     render_scanner()
 
 with tabs[2]:
-    from ui.watchlist_tab import render_take_trade_tab
-    render_take_trade_tab()
+    from ui.watchlist_tab import render_act_tab
+    render_act_tab()
 
 with tabs[3]:
-    from ui.watchlist_tab import render_wait_tab
-    render_wait_tab()
+    # Market tab: Sector Rotation + Market Direction combined
+    from ui.sector_tab import render_sector_analysis
+    from ui.market_tab import render_market_direction
+    market_section = st.radio(
+        "Section",
+        ["Sector Rotation", "FII & Mood"],
+        horizontal=True,
+        key="market_section",
+        label_visibility="collapsed",
+    )
+    if market_section == "Sector Rotation":
+        render_sector_analysis()
+    else:
+        render_market_direction()
 
 with tabs[4]:
-    from ui.journal_tab import render_journal
-    render_journal()
+    from ui.charts_tab import render_charts_tab
+    render_charts_tab()
 
 with tabs[5]:
-    from ui.position_sizing_tab import render_position_sizing
-    render_position_sizing()
+    from ui.journal_tab import render_journal
+    render_journal()
 
 with tabs[6]:
     from ui.reports_tab import render_reports
     render_reports()
 
-with tabs[7]:
-    from ui.live_monitor_tab import render_live_monitor
-    render_live_monitor()
+# ---------------------------------------------------------------------------
+# Auto-refresh every 30 seconds during market hours (9:15 AM - 3:30 PM)
+# Also checks Telegram alerts on every refresh regardless of active tab
+# ---------------------------------------------------------------------------
+
+_REFRESH_INTERVAL = 30  # seconds
+
+def _market_open():
+    return dt_time(9, 15) <= datetime.now().time() <= dt_time(15, 30)
+
+# Check Telegram alerts for open positions (runs on EVERY page load, any tab)
+if _market_open():
+    try:
+        from journal.journal_db import get_open_trades
+        from scanner.scan_history import get_sonnet_watchlist
+        from data.kite_handler import KiteHandler
+        from alerts.telegram_bot import send_message, is_configured
+        from alerts.event_alerts import format_sl_alert, format_target_alert, format_entry_alert, EntryAlert
+
+        if is_configured():
+            _alert_handler = KiteHandler()
+
+            # ─── ALERT GROUP 1: Open positions (journal trades) ───
+            _open_trades = get_open_trades()
+            for _trade in _open_trades:
+                _sym = _trade["symbol"]
+                _sl = _trade["sl"]
+                _t1 = _trade["t1"]
+                _t2 = _trade.get("t2")
+
+                try:
+                    _q = _alert_handler.get_quote(_sym)
+                    _cmp = _q["ltp"]
+                    _entry_price = _trade.get("entry_price", 0)
+
+                    if _cmp <= _sl and f"_alerted_sl_{_sym}" not in st.session_state:
+                        send_message(format_sl_alert(_sym, _cmp, _sl))
+                        st.session_state[f"_alerted_sl_{_sym}"] = True
+
+                    elif _cmp >= _t1 and f"_alerted_t1_{_sym}" not in st.session_state:
+                        send_message(format_target_alert(_sym, _cmp, "T1", _t1, _t2, _entry_price))
+                        st.session_state[f"_alerted_t1_{_sym}"] = True
+
+                    elif _t2 and _cmp >= _t2 and f"_alerted_t2_{_sym}" not in st.session_state:
+                        send_message(format_target_alert(_sym, _cmp, "T2", _t2, entry_price=_entry_price))
+                        st.session_state[f"_alerted_t2_{_sym}"] = True
+                except Exception:
+                    pass
+
+            # ─── ALERT GROUP 2: Watchlist pool (Sonnet stocks not yet traded) ───
+            _journal_symbols = {t["symbol"] for t in _open_trades}
+            _watchlist = get_sonnet_watchlist()
+
+            for _w in _watchlist:
+                _sym = _w["symbol"]
+                if _sym in _journal_symbols:
+                    continue  # Already tracked as open position
+
+                _entry = _w.get("entry")
+                _sl = _w.get("sl")
+                _t1 = _w.get("t1")
+                _t2 = _w.get("t2")
+
+                if not _entry or not _sl:
+                    continue
+
+                try:
+                    _q = _alert_handler.get_quote(_sym)
+                    _cmp = _q["ltp"]
+
+                    # Entry zone alert (within 0.5% of entry)
+                    if _entry and abs(_cmp - _entry) / _entry * 100 <= 0.5:
+                        if f"_alerted_entry_{_sym}" not in st.session_state:
+                            _upside_pct = ((float(_t1) - float(_entry)) / float(_entry) * 100) if _t1 and _entry else 0
+                            msg = (f"📈 ENTRY ZONE — {_sym}\n"
+                                   f"CMP ₹{_cmp:.0f} → Entry ₹{_entry:.0f}\n"
+                                   f"T1 ₹{_t1:.0f} ({_upside_pct:.1f}% upside)\n"
+                                   f"Sonnet score: {_w.get('score', '?')}/10")
+                            send_message(msg)
+                            st.session_state[f"_alerted_entry_{_sym}"] = True
+
+                    # SL breach (thesis invalidated)
+                    elif _cmp <= _sl and f"_alerted_wl_sl_{_sym}" not in st.session_state:
+                        msg = (f"🔴 WATCHLIST SL — {_sym}\n"
+                               f"CMP ₹{_cmp:.0f} below SL ₹{_sl:.0f}\n"
+                               f"Thesis invalidated — remove from watchlist")
+                        send_message(msg)
+                        st.session_state[f"_alerted_wl_sl_{_sym}"] = True
+
+                    # T1 hit (without entering — missed opportunity)
+                    elif _t1 and _cmp >= _t1 and f"_alerted_wl_t1_{_sym}" not in st.session_state:
+                        _upside_pct = ((float(_t1) - float(_entry)) / float(_entry) * 100) if _entry else 0
+                        msg = (f"🎯 WATCHLIST T1 — {_sym}\n"
+                               f"CMP ₹{_cmp:.0f} hit T1 ₹{_t1:.0f} ({_upside_pct:.1f}% from entry)\n"
+                               f"Stock moved without entry")
+                        send_message(msg)
+                        st.session_state[f"_alerted_wl_t1_{_sym}"] = True
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+# Auto-refresh trigger (client-side JavaScript timer — works even without interaction)
+if _market_open():
+    st_autorefresh(interval=30_000, limit=None, key="live_refresh")

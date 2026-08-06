@@ -61,23 +61,42 @@ class LiveNewsAggregator:
 
         Returns:
             Dict with keys: tier1_critical, tier2_positions,
-                           tier3_watchlist, tier4_general
+                           tier3_watchlist, tier4_general, status
         """
         all_news = []
+        source_status: dict[str, str] = {
+            "finnhub": "healthy",
+            "macro_rss": "healthy",
+        }
 
         # 1. Macro news (market-wide)
+        macro_items = []
         try:
-            macro = macro_news.get_macro_headlines(limit=10)
-            for item in macro:
+            macro_items = macro_news.get_macro_headlines(limit=10)
+            for item in macro_items:
                 all_news.append(self._normalize_news(item, source_type="macro"))
         except Exception as exc:
             logger.warning("Macro news fetch failed: %s", exc)
+            macro_items = []
+
+        # Determine macro_rss health
+        if not macro_items:
+            # No items returned — could be all stale or fetch failure
+            source_status["macro_rss"] = "failed"
+        else:
+            source_status["macro_rss"] = "healthy"
 
         # 2. News for open positions
         open_symbols = [pos.get("symbol", "") for pos in (open_positions or [])]
+        finnhub_success_count = 0
+        finnhub_total_count = 0
+
         for symbol in open_symbols[:5]:
+            finnhub_total_count += 1
             try:
                 items = finnhub_client.get_stock_news(symbol, limit=3)
+                if items:
+                    finnhub_success_count += 1
                 for item in items:
                     normalized = self._normalize_news(item, source_type="stock")
                     normalized["related_symbol"] = symbol
@@ -88,8 +107,11 @@ class LiveNewsAggregator:
         # 3. News for watchlist stocks
         watchlist_symbols = list((watchlist or {}).keys())[:5]
         for symbol in watchlist_symbols:
+            finnhub_total_count += 1
             try:
                 items = finnhub_client.get_stock_news(symbol, limit=2)
+                if items:
+                    finnhub_success_count += 1
                 for item in items:
                     normalized = self._normalize_news(item, source_type="stock")
                     normalized["related_symbol"] = symbol
@@ -97,8 +119,37 @@ class LiveNewsAggregator:
             except Exception:
                 pass
 
+        # Determine finnhub health
+        if finnhub_total_count == 0:
+            # No Finnhub calls made — mark as healthy (nothing to fail)
+            source_status["finnhub"] = "healthy"
+        elif finnhub_success_count == 0:
+            source_status["finnhub"] = "failed"
+        elif finnhub_success_count < finnhub_total_count:
+            source_status["finnhub"] = "degraded"
+        else:
+            source_status["finnhub"] = "healthy"
+
+        # Determine overall status
+        statuses = list(source_status.values())
+        if all(s == "failed" for s in statuses):
+            overall = "failed"
+        elif all(s == "healthy" for s in statuses):
+            overall = "healthy"
+        else:
+            overall = "degraded"
+
         # Prioritize
-        return self._prioritize(all_news, open_symbols, watchlist_symbols)
+        result = self._prioritize(all_news, open_symbols, watchlist_symbols)
+
+        # Add status to response
+        result["status"] = {
+            "finnhub": source_status["finnhub"],
+            "macro_rss": source_status["macro_rss"],
+            "overall": overall,
+        }
+
+        return result
 
     def _normalize_news(self, item: dict, source_type: str) -> dict:
         """Normalize news item to standard format."""

@@ -96,6 +96,11 @@ def log_scan_result(
             s_t2 = trade_setup.get("t2", sonnet_result.get("t2"))
             s_json = json.dumps(sonnet_result, default=str)
 
+        # Determine final verdict: if Sonnet analysed the stock, use Sonnet's final verdict!
+        final_verdict = haiku_result.get("verdict", "SKIP")
+        if sonnet_result and isinstance(sonnet_result, dict) and sonnet_result.get("verdict"):
+            final_verdict = sonnet_result["verdict"]
+
         cursor = conn.execute(
             """
             INSERT INTO scan_history (
@@ -108,7 +113,7 @@ def log_scan_result(
                 symbol,
                 date.today().isoformat(),
                 haiku_result.get("score", 0),
-                haiku_result.get("verdict", "SKIP"),
+                final_verdict,
                 haiku_result.get("pattern", ""),
                 json.dumps(haiku_result, default=str),
                 s_json,
@@ -197,8 +202,9 @@ def get_sonnet_watchlist() -> list[dict[str, Any]]:
     """
     Get all stocks with TAKE TRADE or WAIT verdict from last 7 days
     that have Sonnet analysis — these should be tracked in live market.
+    Returns newest scan first.
 
-    Returns list of dicts with: symbol, entry, sl, t1, t2, scan_date, score
+    Returns list of dicts with: symbol, entry, sl, t1, t2, scan_date, created_at, score
     """
     conn = _get_conn()
     try:
@@ -207,12 +213,11 @@ def get_sonnet_watchlist() -> list[dict[str, Any]]:
             """
             SELECT DISTINCT symbol, haiku_score, haiku_verdict, haiku_pattern,
                    sonnet_entry, sonnet_sl, sonnet_t1, sonnet_t2, scan_date,
-                   sonnet_result
+                   sonnet_result, created_at
             FROM scan_history
             WHERE haiku_verdict IN ('TAKE TRADE', 'WAIT')
               AND scan_date >= ?
-              AND sonnet_entry IS NOT NULL
-            ORDER BY haiku_score DESC
+            ORDER BY created_at DESC, id DESC
             """,
             (cutoff,),
         ).fetchall()
@@ -235,6 +240,8 @@ def get_sonnet_watchlist() -> list[dict[str, Any]]:
                 "verdict": row["haiku_verdict"],
                 "pattern": row["haiku_pattern"],
                 "scan_date": row["scan_date"],
+                "created_at": row["created_at"],
+                "sonnet_result": row["sonnet_result"],
                 "days_ago": (date.today() - date.fromisoformat(row["scan_date"])).days,
             })
 

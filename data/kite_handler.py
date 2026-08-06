@@ -182,7 +182,11 @@ class KiteHandler(BaseDataHandler):
             KiteDataError:      If the symbol is invalid or the API errors.
             KiteRateLimitError: If the API rate limit is exceeded.
         """
-        self.is_authenticated()
+        # Quick token check (no API call) — avoids rate limit from repeated profile() calls
+        if not self._access_token:
+            raise KiteAuthError(
+                "KITE_ACCESS_TOKEN is not set. Run login_flow() first."
+            )
 
         instrument_token = self._resolve_instrument_token(symbol)
 
@@ -257,7 +261,11 @@ class KiteHandler(BaseDataHandler):
             KiteDataError:      If the symbol is invalid or the API errors.
             KiteRateLimitError: If the API rate limit is exceeded.
         """
-        self.is_authenticated()
+        # Quick token check (no API call) — avoids rate limit
+        if not self._access_token:
+            raise KiteAuthError(
+                "KITE_ACCESS_TOKEN is not set. Run login_flow() first."
+            )
 
         instrument_key = f"{_NSE_PREFIX}{symbol}"
 

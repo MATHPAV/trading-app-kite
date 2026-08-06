@@ -286,6 +286,122 @@ def update_outcome(
         conn.close()
 
 
+def partial_close(
+    trade_id: int,
+    exit_qty: int,
+    exit_price: float,
+    outcome: str,
+    exit_date: str,
+    new_sl: float = None,
+) -> bool:
+    """
+    Partially close a trade — splits into closed portion + remaining open position.
+
+    Args:
+        trade_id:    Trade ID to partially close
+        exit_qty:    Quantity to exit
+        exit_price:  Price at which partial qty is exited
+        outcome:     'T1_HIT', 'T2_HIT', 'PARTIAL_EXIT'
+        exit_date:   Date of partial exit (ISO format)
+        new_sl:      New stop loss for remaining position (optional)
+
+    Returns:
+        True on success.
+    """
+    conn = _get_conn()
+    try:
+        trade = conn.execute(
+            "SELECT * FROM trades WHERE id = ?", (trade_id,)
+        ).fetchone()
+
+        if not trade:
+            return False
+
+        current_qty = trade["quantity"]
+        if exit_qty >= current_qty:
+            # Full close — use regular close
+            conn.close()
+            return update_outcome(trade_id, outcome, exit_price, exit_date)
+
+        entry_price = trade["entry_price"]
+        remaining_qty = current_qty - exit_qty
+        partial_pnl = (exit_price - entry_price) * exit_qty
+
+        # 1. Create a closed trade for the exited portion
+        conn.execute(
+            """
+            INSERT INTO trades (
+                symbol, entry_date, entry_price, sl, t1, t2, quantity,
+                pattern, sector, status, outcome, exit_price, exit_date, pnl
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'closed', ?, ?, ?, ?)
+            """,
+            (
+                trade["symbol"],
+                trade["entry_date"],
+                entry_price,
+                trade["sl"],
+                trade["t1"],
+                trade["t2"],
+                exit_qty,
+                trade["pattern"],
+                trade["sector"],
+                outcome,
+                exit_price,
+                exit_date,
+                partial_pnl,
+            ),
+        )
+
+        # 2. Update the original trade with remaining qty and new SL
+        update_sl = new_sl if new_sl else trade["sl"]
+        conn.execute(
+            "UPDATE trades SET quantity = ?, sl = ? WHERE id = ?",
+            (remaining_qty, update_sl, trade_id),
+        )
+
+        conn.commit()
+        logger.info(
+            "Trade %d partial close: %d/%d qty @ %.2f, pnl=%.2f, remaining=%d, new_sl=%.2f",
+            trade_id, exit_qty, current_qty, exit_price, partial_pnl, remaining_qty, update_sl,
+        )
+        return True
+    finally:
+        conn.close()
+
+
+def update_trade(trade_id: int, updates: dict[str, Any]) -> bool:
+    """
+    Update fields on an open trade.
+
+    Args:
+        trade_id: Trade ID to update
+        updates:  Dict of field_name → new_value. Allowed fields:
+                  entry_price, sl, t1, t2, quantity, pattern, sector, notes
+
+    Returns:
+        True if updated successfully.
+    """
+    allowed_fields = {"entry_price", "sl", "t1", "t2", "quantity", "pattern", "sector", "notes"}
+    filtered = {k: v for k, v in updates.items() if k in allowed_fields and v is not None}
+
+    if not filtered:
+        return False
+
+    conn = _get_conn()
+    try:
+        set_clause = ", ".join(f"{k} = ?" for k in filtered)
+        values = list(filtered.values()) + [trade_id]
+        conn.execute(
+            f"UPDATE trades SET {set_clause} WHERE id = ?",
+            values,
+        )
+        conn.commit()
+        logger.info("Trade %d updated: %s", trade_id, filtered)
+        return True
+    finally:
+        conn.close()
+
+
 def get_win_rates() -> dict[str, Any]:
     """
     Calculate win rates from closed trades.
@@ -330,3 +446,22 @@ def get_win_rates() -> dict[str, Any]:
         "by_sector": _breakdown("sector"),
         "by_market_condition": _breakdown("market_condition"),
     }
+
+
+def delete_trade(trade_id: int) -> bool:
+    """
+    Delete a trade from the journal.
+
+    Args:
+        trade_id: Trade ID to delete.
+
+    Returns:
+        True on success, False if trade not found.
+    """
+    conn = _get_conn()
+    try:
+        cursor = conn.execute("DELETE FROM trades WHERE id = ?", (trade_id,))
+        conn.commit()
+        return cursor.rowcount > 0
+    finally:
+        conn.close()

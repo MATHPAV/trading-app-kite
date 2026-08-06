@@ -208,7 +208,7 @@ def test_it004_news_to_haiku():
         )
 
         elapsed = time.time() - start
-        if result.get("verdict") in ("TAKE TRADE", "WAIT", "SKIP"):
+        if result.get("verdict") in ("SONNET_REVIEW", "WATCH", "TAKE TRADE", "WAIT", "SKIP"):
             return _result("IT-004", "News → Haiku Phase 1", "PASS",
                            f"Verdict: {result['verdict']}, Score: {result['score']}, Cost: ${cost:.4f}", elapsed)
         else:

@@ -61,6 +61,7 @@ VOLUME_MULTIPLIER: float = float(os.getenv("VOLUME_MULTIPLIER", "1.5"))
 # ------------------------------------------------------------------
 HAIKU_MODEL: str = os.getenv("HAIKU_MODEL", "claude-haiku-4-5-20251001")
 SONNET_MODEL: str = os.getenv("SONNET_MODEL", "claude-sonnet-4-6")
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 
 # temperature=0 always — same stock + same data = same verdict
 AI_TEMPERATURE: float = 0.0
@@ -71,7 +72,8 @@ SONNET_MAX_TOKENS: int = int(os.getenv("SONNET_MAX_TOKENS", "3000"))
 # ------------------------------------------------------------------
 # News
 # ------------------------------------------------------------------
-FINNHUB_API_KEY: str = os.getenv("FINNHUB_API_KEY", "")
+FINNHUB_API_KEY: str = os.getenv("FINNHUB_API_KEY", "")  # Legacy — no longer used
+INDIAN_API_KEY: str = os.getenv("INDIAN_API_KEY", "")    # IndianAPI for stock news
 NEWS_HEADLINES_PER_STOCK: int = int(os.getenv("NEWS_HEADLINES_PER_STOCK", "3"))
 MACRO_HEADLINES_COUNT: int = int(os.getenv("MACRO_HEADLINES_COUNT", "5"))
 

@@ -77,21 +77,23 @@ def _mock_rag_retriever():
 
 
 class TestHaikuVerdictNormalisation:
-    def test_buy_normalised_to_take_trade(self):
+    def test_buy_normalised_to_sonnet_review(self):
         from scanner.haiku_scanner import normalise_verdict
 
-        assert normalise_verdict("BUY") == "TAKE TRADE"
-        assert normalise_verdict("buy") == "TAKE TRADE"
-        assert normalise_verdict("STRONG BUY") == "TAKE TRADE"
-        assert normalise_verdict("ENTRY") == "TAKE TRADE"
+        assert normalise_verdict("BUY") == "SONNET_REVIEW"
+        assert normalise_verdict("buy") == "SONNET_REVIEW"
+        assert normalise_verdict("STRONG BUY") == "SONNET_REVIEW"
+        assert normalise_verdict("ENTRY") == "SONNET_REVIEW"
+        assert normalise_verdict("SONNET_REVIEW") == "SONNET_REVIEW"
+        assert normalise_verdict("TAKE TRADE") == "SONNET_REVIEW"
 
-    def test_wait_normalised(self):
+    def test_watch_normalised(self):
         from scanner.haiku_scanner import normalise_verdict
 
-        assert normalise_verdict("WAIT") == "WAIT"
-        assert normalise_verdict("WATCH") == "WAIT"
-        assert normalise_verdict("HOLD") == "WAIT"
-        assert normalise_verdict("MONITOR") == "WAIT"
+        assert normalise_verdict("WAIT") == "WATCH"
+        assert normalise_verdict("WATCH") == "WATCH"
+        assert normalise_verdict("HOLD") == "WATCH"
+        assert normalise_verdict("MONITOR") == "WATCH"
 
     def test_skip_normalised(self):
         from scanner.haiku_scanner import normalise_verdict
@@ -129,6 +131,10 @@ class TestHaikuJsonFenceStripping:
 
 
 class TestHaikuScanSingle:
+    @pytest.fixture(autouse=True)
+    def _disable_groq(self, monkeypatch):
+        monkeypatch.setattr("scanner.haiku_scanner._is_groq_available", lambda: False)
+
     def test_score_is_float(self):
         """Score in result must be a float."""
         from scanner.haiku_scanner import scan_single
@@ -282,6 +288,10 @@ class TestSonnetScanner:
 
 
 class TestPromptBuilder:
+    @pytest.fixture(autouse=True)
+    def _disable_groq(self, monkeypatch):
+        monkeypatch.setattr("scanner.haiku_scanner._is_groq_available", lambda: False)
+
     def test_caching_applied_to_system_block(self):
         """System block 1 must have cache_control: ephemeral."""
         from scanner.prompt_builder import build_haiku_prompt

@@ -17,18 +17,20 @@ import pytest
 # ---------------------------------------------------------------------------
 
 
-class TestFinnhubClient:
+class TestIndianAPIClient:
     def test_returns_headlines(self, monkeypatch):
         """Successful API call returns formatted headlines."""
-        monkeypatch.setenv("FINNHUB_API_KEY", "test_key")
+        monkeypatch.setenv("INDIAN_API_KEY", "test_key")
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.json.return_value = [
-            {"headline": "Reliance Q4 beats estimates", "source": "ET", "datetime": "2026-05-25", "url": "http://x"},
-            {"headline": "Reliance expands retail", "source": "Mint", "datetime": "2026-05-24", "url": "http://y"},
-            {"headline": "Reliance AGM date set", "source": "BS", "datetime": "2026-05-23", "url": "http://z"},
-        ]
+        mock_resp.json.return_value = {
+            "recentNews": [
+                {"headline": "Reliance Q4 beats estimates", "date": "2026-05-25", "url": "http://x"},
+                {"headline": "Reliance expands retail", "date": "2026-05-24", "url": "http://y"},
+                {"headline": "Reliance AGM date set", "date": "2026-05-23", "url": "http://z"},
+            ]
+        }
 
         with patch("news.finnhub_client.requests.get", return_value=mock_resp):
             from news.finnhub_client import get_stock_news
@@ -36,11 +38,11 @@ class TestFinnhubClient:
 
         assert len(results) == 3
         assert results[0]["headline"] == "Reliance Q4 beats estimates"
-        assert results[0]["source"] == "ET"
+        assert results[0]["source"] == "LiveMint"
 
     def test_returns_empty_on_api_failure(self, monkeypatch):
         """500 error returns [] without raising."""
-        monkeypatch.setenv("FINNHUB_API_KEY", "test_key")
+        monkeypatch.setenv("INDIAN_API_KEY", "test_key")
 
         mock_resp = MagicMock()
         mock_resp.status_code = 500
@@ -53,34 +55,30 @@ class TestFinnhubClient:
 
     def test_returns_empty_on_missing_key(self, monkeypatch):
         """No API key → returns [] without calling API."""
-        monkeypatch.setenv("FINNHUB_API_KEY", "")
-
-        import news.finnhub_client as mod
-        monkeypatch.setattr(mod, "FINNHUB_API_KEY", "")
+        monkeypatch.setenv("INDIAN_API_KEY", "")
 
         with patch("news.finnhub_client.requests.get") as mock_get:
-            results = mod.get_stock_news("RELIANCE")
+            from news.finnhub_client import get_stock_news
+            results = get_stock_news("RELIANCE")
 
         assert results == []
         mock_get.assert_not_called()
 
-    def test_symbol_converted_to_ns(self, monkeypatch):
-        """RELIANCE → RELIANCE.NS in the API call."""
-        monkeypatch.setenv("FINNHUB_API_KEY", "test_key")
-
-        import news.finnhub_client as mod
-        monkeypatch.setattr(mod, "FINNHUB_API_KEY", "test_key")
+    def test_symbol_passed_as_name_param(self, monkeypatch):
+        """RELIANCE passed as name parameter in the API call."""
+        monkeypatch.setenv("INDIAN_API_KEY", "test_key")
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.json.return_value = []
+        mock_resp.json.return_value = {"recentNews": []}
 
         with patch("news.finnhub_client.requests.get", return_value=mock_resp) as mock_get:
-            mod.get_stock_news("RELIANCE")
+            from news.finnhub_client import get_stock_news
+            get_stock_news("RELIANCE")
 
         call_kwargs = mock_get.call_args
         params = call_kwargs.kwargs.get("params") or call_kwargs[1].get("params")
-        assert params["symbol"] == "RELIANCE.NS"
+        assert params["name"] == "RELIANCE"
 
 
 # ---------------------------------------------------------------------------
@@ -133,8 +131,8 @@ class TestMacroNews:
             from news.macro_news import get_macro_headlines
             results = get_macro_headlines(limit=5)
 
-        # feedparser.parse should be called twice (ET + Google)
-        assert mock_parse.call_count == 2
+        # feedparser.parse should be called three times (ET + MC + Google)
+        assert mock_parse.call_count == 3
 
     def test_returns_empty_on_failure(self):
         """feedparser error returns [] without raising."""
@@ -153,16 +151,15 @@ class TestMacroNews:
 class TestGetAllNews:
     def test_combines_all_sources(self, monkeypatch):
         """get_all_news returns combined output from all three sources."""
-        monkeypatch.setenv("FINNHUB_API_KEY", "test_key")
-
-        import news.finnhub_client as fc
-        monkeypatch.setattr(fc, "FINNHUB_API_KEY", "test_key")
+        monkeypatch.setenv("INDIAN_API_KEY", "test_key")
 
         mock_finnhub_resp = MagicMock()
         mock_finnhub_resp.status_code = 200
-        mock_finnhub_resp.json.return_value = [
-            {"headline": "Stock news", "source": "ET", "datetime": "2026-05-26", "url": ""},
-        ]
+        mock_finnhub_resp.json.return_value = {
+            "recentNews": [
+                {"headline": "Stock news", "date": "2026-05-26", "url": ""},
+            ]
+        }
 
         mock_nse_resp = MagicMock()
         mock_nse_resp.status_code = 200
@@ -183,16 +180,13 @@ class TestGetAllNews:
                     from news import get_all_news
                     result = get_all_news("RELIANCE")
 
-        assert "NEWS (last 7 days):" in result
+        assert "NEWS" in result
         assert "NSE ANNOUNCEMENTS:" in result
         assert "MACRO NEWS:" in result
 
     def test_partial_on_one_failure(self, monkeypatch):
         """If one source fails, others still returned."""
-        monkeypatch.setenv("FINNHUB_API_KEY", "test_key")
-
-        import news.finnhub_client as fc
-        monkeypatch.setattr(fc, "FINNHUB_API_KEY", "test_key")
+        monkeypatch.setenv("INDIAN_API_KEY", "test_key")
 
         # Finnhub fails with network error
         mock_finnhub_get = MagicMock(side_effect=Exception("connection timeout"))

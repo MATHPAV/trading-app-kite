@@ -1,0 +1,93 @@
+{
+  "results": [
+    {
+      "test_id": "IT-001",
+      "name": "Kite OHLCV \u2192 Filter Engine",
+      "status": "PASS",
+      "details": "Fetched 20 stocks, filtered to 1 in 3.7s",
+      "duration": 3.7288968563079834
+    },
+    {
+      "test_id": "IT-002",
+      "name": "Filters \u2192 6 Technical Indicators",
+      "status": "FAIL",
+      "details": "Kite API rate limit exceeded while fetching RELIANCE: Too many requests",
+      "duration": 3.2371273040771484
+    },
+    {
+      "test_id": "IT-003",
+      "name": "Indicators \u2192 News (Parallel)",
+      "status": "PASS",
+      "details": "All sources fetched in 1.1s",
+      "duration": 1.0875952243804932
+    },
+    {
+      "test_id": "IT-004",
+      "name": "News \u2192 Haiku Phase 1",
+      "status": "PASS",
+      "details": "Verdict: SONNET_REVIEW, Score: 7.0, Cost: $0.0003",
+      "duration": 8.92684292793274
+    },
+    {
+      "test_id": "IT-005",
+      "name": "Haiku \u2192 Sonnet Phase 2",
+      "status": "PASS",
+      "details": "Entry: 2847.5, Cost: $0.0275",
+      "duration": 28.30629825592041
+    },
+    {
+      "test_id": "IT-006",
+      "name": "AI Scan \u2192 Journal Intelligence",
+      "status": "PASS",
+      "details": "MANKIND: Exit",
+      "duration": 5.468673944473267
+    },
+    {
+      "test_id": "IT-007",
+      "name": "Closed Trades \u2192 Self-Learning",
+      "status": "PASS",
+      "details": "Win rate: 21.1% from 38 trades",
+      "duration": 0.0025680065155029297
+    },
+    {
+      "test_id": "IT-008",
+      "name": "Self-Learning \u2192 Dynamic Context",
+      "status": "PASS",
+      "details": "Context: 107 chars",
+      "duration": 0.001890420913696289
+    },
+    {
+      "test_id": "IT-009",
+      "name": "Scanner \u2192 Telegram Event Alerts",
+      "status": "PASS",
+      "details": "Test alert sent in 1.1s",
+      "duration": 1.0864133834838867
+    },
+    {
+      "test_id": "IT-010",
+      "name": "EOD \u2192 Telegram Briefs",
+      "status": "PASS",
+      "details": "EOD brief sent in 1.1s",
+      "duration": 1.0905494689941406
+    },
+    {
+      "test_id": "IT-016",
+      "name": "Complete EOD Flow",
+      "status": "PASS",
+      "details": "Full pipeline: 10 stocks \u2192 0 filtered \u2192 CSV in 1.5s",
+      "duration": 1.5202054977416992
+    },
+    {
+      "test_id": "IT-017",
+      "name": "Live Monitoring",
+      "status": "PASS",
+      "details": "SL/Target/Entry alert logic verified in 0.0s",
+      "duration": 8.869171142578125e-05
+    }
+  ],
+  "summary": {
+    "passed": 11,
+    "failed": 1,
+    "skipped": 0
+  }
+}

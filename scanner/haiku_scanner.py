@@ -1,44 +1,60 @@
 """
-Haiku Scanner — Phase 1 parallel stock screening.
+Haiku Scanner — Phase 1 stock screening.
 
 Scans all filtered stocks using Claude Haiku with:
   - Prompt caching (cache_control: ephemeral)
-  - Parallel execution (PARALLEL_WORKERS threads)
+  - Sequential execution with rate-limit delay
   - Verdict normalisation
   - Cost tracking
 """
 
 import json
 import logging
+import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 import config
 from scanner.prompt_builder import build_haiku_prompt
+from news.finnhub_client import get_stock_news, format_for_prompt
 
 logger = logging.getLogger(__name__)
 
-HAIKU_MODEL: str = config.HAIKU_MODEL
+# Phase 1 model: Groq (free/cheap) replaces Anthropic Haiku
+# Falls back to Anthropic Haiku if GROQ_API_KEY not set
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+HAIKU_MODEL: str = config.HAIKU_MODEL  # Fallback
 PARALLEL_WORKERS: int = config.PARALLEL_WORKERS
+
+# Delay between API calls to avoid 429 rate limits (seconds)
+_HAIKU_CALL_DELAY: float = float(os.getenv("HAIKU_CALL_DELAY", "3"))
+
+# Use Groq for Phase 1? Check at runtime (not import time) because dotenv may load after import
+def _is_groq_available() -> bool:
+    return bool(os.getenv("GROQ_API_KEY", ""))
 
 # ---------------------------------------------------------------------------
 # Verdict normalisation
 # ---------------------------------------------------------------------------
 
 _VERDICT_MAP: dict[str, str] = {
-    "TAKE TRADE": "TAKE TRADE",
-    "BUY": "TAKE TRADE",
-    "STRONG BUY": "TAKE TRADE",
-    "TAKE": "TAKE TRADE",
-    "YES": "TAKE TRADE",
-    "ENTRY": "TAKE TRADE",
-    "WAIT": "WAIT",
-    "WATCH": "WAIT",
-    "HOLD": "WAIT",
-    "MONITOR": "WAIT",
-    "WATCHLIST": "WAIT",
-    "CONDITIONAL": "WAIT",
+    "SONNET_REVIEW": "SONNET_REVIEW",
+    "SONNET REVIEW": "SONNET_REVIEW",
+    "REVIEW": "SONNET_REVIEW",
+    "TAKE TRADE": "SONNET_REVIEW",
+    "BUY": "SONNET_REVIEW",
+    "STRONG BUY": "SONNET_REVIEW",
+    "TAKE": "SONNET_REVIEW",
+    "YES": "SONNET_REVIEW",
+    "ENTRY": "SONNET_REVIEW",
+    "WATCH": "WATCH",
+    "WAIT": "WATCH",
+    "HOLD": "WATCH",
+    "MONITOR": "WATCH",
+    "WATCHLIST": "WATCH",
+    "CONDITIONAL": "WATCH",
     "SKIP": "SKIP",
     "SELL": "SKIP",
     "NO": "SKIP",
@@ -49,9 +65,22 @@ _VERDICT_MAP: dict[str, str] = {
 
 
 def normalise_verdict(raw_verdict: str) -> str:
-    """Normalise a raw verdict string to TAKE TRADE / WAIT / SKIP."""
+    """Normalise a raw verdict string to SONNET_REVIEW / WATCH / SKIP."""
     cleaned = raw_verdict.strip().upper()
-    return _VERDICT_MAP.get(cleaned, "SKIP")
+
+    # Exact match first
+    if cleaned in _VERDICT_MAP:
+        return _VERDICT_MAP[cleaned]
+
+    # Prefix match
+    if cleaned.startswith("SONNET") or cleaned.startswith("TAKE TRADE") or cleaned.startswith("BUY") or cleaned.startswith("STRONG BUY"):
+        return "SONNET_REVIEW"
+    if cleaned.startswith("WAIT") or cleaned.startswith("WATCH") or cleaned.startswith("HOLD"):
+        return "WATCH"
+    if cleaned.startswith("SKIP") or cleaned.startswith("AVOID") or cleaned.startswith("SELL"):
+        return "SKIP"
+
+    return "SKIP"
 
 
 def _strip_json_fences(text: str) -> str:
@@ -153,68 +182,208 @@ def scan_single(
     personal_edge: str = "",
 ) -> tuple[dict[str, Any], float]:
     """
-    Scan a single stock with Haiku.
+    Scan a single stock with Groq (primary) or Haiku (fallback).
 
     Args:
         symbol:         Trading symbol
         stock_data:     Indicator data dict for this stock
         rag_chunks:     Relevant knowledge chunks from RAG
         market_context: Current market context string
-        client:         Anthropic client instance
+        client:         Anthropic client (fallback) or ignored if Groq is used
         personal_edge:  Personal edge context (optional)
 
     Returns:
         Tuple of (result_dict, cost_usd)
     """
+    news_context = stock_data.get("_news_context", "")
+    if not news_context:
+        try:
+            news_items = get_stock_news(symbol, limit=3)
+            news_context = format_for_prompt(news_items)
+        except Exception as exc:
+            logger.warning("%s: Haiku news auto-fetch failed — %s", symbol, exc)
+            news_context = "NEWS: No recent (<=48h) stock news found."
+
     messages = build_haiku_prompt(
         symbol=symbol,
         stock_data=stock_data,
         rag_chunks=rag_chunks,
         market_context=market_context,
         personal_edge=personal_edge,
+        news_context=news_context,
+        code_score=stock_data.get("_code_score"),
     )
 
-    # Extract system and user for Anthropic API format
+    # Extract system and user for API call
     system_content = messages[0]["content"]
     user_content = messages[1]["content"]
 
-    response = client.messages.create(
-        model=HAIKU_MODEL,
-        max_tokens=500,
-        temperature=0,
-        system=system_content,
-        messages=[{"role": "user", "content": user_content}],
-    )
+    # Build system text (flatten from list of blocks if needed)
+    if isinstance(system_content, list):
+        system_text = "\n\n".join(block.get("text", "") for block in system_content if isinstance(block, dict))
+    else:
+        system_text = str(system_content)
 
-    # Extract response text
-    raw_text = response.content[0].text
+    input_tokens = 0
+    output_tokens = 0
+    cache_read = 0
+    cache_write = 0
+    model_used = ""
+
+    if _is_groq_available():
+        # ─── GROQ PATH (primary — free/cheap) ───
+        try:
+            from groq import Groq
+
+            groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+            response = groq_client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=[
+                    {"role": "system", "content": system_text},
+                    {"role": "user", "content": user_content},
+                ],
+                temperature=0,
+                max_tokens=500,
+            )
+
+            raw_text = response.choices[0].message.content
+            model_used = GROQ_MODEL
+
+            # Token usage
+            if response.usage:
+                input_tokens = response.usage.prompt_tokens or 0
+                output_tokens = response.usage.completion_tokens or 0
+
+        except Exception as groq_exc:
+            logger.warning("%s: Groq failed (%s), falling back to Anthropic Haiku", symbol, groq_exc)
+            # Fall through to Anthropic path below
+            raw_text = None
+
+        if raw_text is None:
+            # Groq failed — use Anthropic fallback
+            _USE_GROQ_FALLBACK = True
+        else:
+            _USE_GROQ_FALLBACK = False
+    else:
+        _USE_GROQ_FALLBACK = True
+        raw_text = None
+
+    if raw_text is None:
+        # ─── ANTHROPIC PATH (fallback) ───
+        response = client.messages.create(
+            model=HAIKU_MODEL,
+            max_tokens=500,
+            temperature=0,
+            system=system_text,
+            messages=[{"role": "user", "content": user_content}],
+        )
+
+        raw_text = response.content[0].text
+        model_used = HAIKU_MODEL
+
+        usage = response.usage
+        input_tokens = getattr(usage, "input_tokens", 0)
+        output_tokens = getattr(usage, "output_tokens", 0)
+        cache_read = getattr(usage, "cache_read_input_tokens", 0)
+        cache_write = getattr(usage, "cache_creation_input_tokens", 0)
+
+    # Parse response
     cleaned = _strip_json_fences(raw_text)
 
-    # Parse JSON
     try:
         result = json.loads(cleaned)
     except json.JSONDecodeError as exc:
-        logger.warning("%s: failed to parse Haiku JSON: %s | Response: %s", symbol, exc, cleaned[:200])
-        result = {
-            "symbol": symbol,
-            "score": 0,
-            "verdict": "SKIP",
-            "error": f"JSON parse failed: {exc}",
-            "raw_response": raw_text[:300],
-        }
+        # Retry: extract JSON more aggressively
+        retry_success = False
+        first_brace = raw_text.find("{")
+        last_brace = raw_text.rfind("}")
+        if first_brace != -1 and last_brace > first_brace:
+            try:
+                result = json.loads(raw_text[first_brace:last_brace + 1])
+                retry_success = True
+                logger.info("%s: JSON retry succeeded", symbol)
+            except json.JSONDecodeError:
+                pass
+
+        if not retry_success:
+            logger.warning("%s: JSON parse failed: %s | Raw: %s", symbol, exc, raw_text[:200])
+            result = {
+                "symbol": symbol,
+                "score": 0,
+                "verdict": "SKIP",
+                "error": f"JSON parse failed: {exc}",
+                "raw_response": raw_text[:300],
+            }
 
     # Normalise verdict and score
     raw_verdict = result.get("verdict", "SKIP")
     result["verdict"] = normalise_verdict(str(raw_verdict))
-    result["score"] = float(result.get("score", 0))
+    result["score"] = float(result.get("score", result.get("final_score", 0)))
     result["symbol"] = symbol
 
-    # Track cache tokens
-    usage = response.usage
-    input_tokens = getattr(usage, "input_tokens", 0)
-    output_tokens = getattr(usage, "output_tokens", 0)
-    cache_read = getattr(usage, "cache_read_input_tokens", 0)
-    cache_write = getattr(usage, "cache_creation_input_tokens", 0)
+    # ─── AMENDMENT 1: Enforce reason_category + reject invalid adjustments ───
+    _VALID_REASON_CATEGORIES = {"NEWS", "VOLUME_CHARACTER", "SECTOR", "MTF", "OTHER"}
+    _INDICATOR_VOCABULARY = re.compile(
+        r"\b(RSI|EMA|MACD|crossover|oversold|overbought|moving average|bollinger|volume ratio)\b",
+        re.IGNORECASE,
+    )
+    # Promotable categories (allowed to push score across boundary upward)
+    _PROMOTABLE_CATEGORIES = {"NEWS", "SECTOR"}
+
+    adjustment = result.get("adjustment", 0)
+    reason_category = result.get("reason_category", "").upper()
+    adjustment_reason = result.get("adjustment_reason", "")
+
+    # Validate: reject adjustment if category missing/invalid or reason uses indicator vocab
+    adjustment_rejected = False
+    reject_reason = ""
+
+    if adjustment != 0:
+        if reason_category not in _VALID_REASON_CATEGORIES:
+            adjustment_rejected = True
+            reject_reason = f"Invalid reason_category: '{reason_category}'"
+        elif _INDICATOR_VOCABULARY.search(adjustment_reason):
+            adjustment_rejected = True
+            reject_reason = f"Reason uses indicator vocabulary (code already scored this)"
+
+    if adjustment_rejected:
+        logger.info("%s: Haiku adjustment REJECTED (%s) — zeroing adjustment", symbol, reject_reason)
+        result["adjustment"] = 0
+        result["adjustment_rejected"] = True
+        result["adjustment_reject_reason"] = reject_reason
+        # Recalculate final score from code score
+        code_score_val = result.get("code_score", stock_data.get("_code_score", {}).get("total_score", 0))
+        result["final_score"] = code_score_val
+        result["score"] = float(code_score_val)
+    else:
+        result["adjustment_rejected"] = False
+
+    # ─── AMENDMENT 3: Boundary-cross flagging ───
+    code_score_obj = stock_data.get("_code_score", {})
+    code_verdict = code_score_obj.get("verdict", "SKIP")
+    final_verdict = result.get("verdict", "SKIP")
+    code_total = code_score_obj.get("total_score", 0)
+    final_score_val = result.get("final_score", result.get("score", 0))
+
+    # Detect boundary cross
+    boundary_cross = False
+    if code_verdict != final_verdict and adjustment != 0:
+        boundary_cross = True
+        # Restrict: positive promotion across boundary only allowed for NEWS/SECTOR
+        if adjustment > 0 and reason_category not in _PROMOTABLE_CATEGORIES:
+            # Revert the promotion — can't upgrade to SONNET_REVIEW on non-verifiable reason
+            result["verdict"] = code_verdict
+            result["boundary_promotion_blocked"] = True
+            logger.info(
+                "%s: Boundary promotion BLOCKED (category=%s, not in NEWS/SECTOR)",
+                symbol, reason_category,
+            )
+        else:
+            result["boundary_cross"] = True  # Flag for weekly review
+
+    result["boundary_cross"] = boundary_cross
+
+    # Token tracking (already captured above in Groq/Anthropic paths)
 
     result["_cache_read_tokens"] = cache_read
     result["_cache_write_tokens"] = cache_write
@@ -297,11 +466,11 @@ def scan_all(
         )
         return symbol, result, cost
 
-    with ThreadPoolExecutor(max_workers=PARALLEL_WORKERS) as executor:
-        futures = {
-            executor.submit(_scan_one, sym): sym
-            for sym in stock_data_map
-        }
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        futures = {}
+        for sym in stock_data_map:
+            futures[executor.submit(_scan_one, sym)] = sym
+            time.sleep(_HAIKU_CALL_DELAY)  # Rate limit: avoid 429
 
         for future in as_completed(futures):
             symbol = futures[future]

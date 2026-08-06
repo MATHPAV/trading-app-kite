@@ -1,0 +1,93 @@
+{
+  "results": [
+    {
+      "test_id": "IT-001",
+      "name": "Kite OHLCV \u2192 Filter Engine",
+      "status": "PASS",
+      "details": "Fetched 20 stocks, filtered to 1 in 2.7s",
+      "duration": 2.676490306854248
+    },
+    {
+      "test_id": "IT-002",
+      "name": "Filters \u2192 6 Technical Indicators",
+      "status": "PASS",
+      "details": "All 6 indicators valid for RELIANCE in 0.2s",
+      "duration": 0.24459052085876465
+    },
+    {
+      "test_id": "IT-003",
+      "name": "Indicators \u2192 News (Parallel)",
+      "status": "PASS",
+      "details": "All sources fetched in 1.0s",
+      "duration": 0.9990160465240479
+    },
+    {
+      "test_id": "IT-004",
+      "name": "News \u2192 Haiku Phase 1",
+      "status": "FAIL",
+      "details": "Invalid verdict: {'symbol': 'RELIANCE', 'code_score': 7, 'adjustment': 0, 'reason_category': 'OTHER', 'adjustment_reason': 'No qualitative red flags detected', 'final_score': 7, 'verdict': 'SONNET_REVIEW', 'track': 'MOMENTUM', 'key_strength': 'Bullish market context with Nifty up 1.2%', 'key_risk': 'No specific risks identified in provided data', 'score': 7.0, 'adjustment_rejected': False, 'boundary_cross': False, '_cache_read_tokens': 0, '_cache_write_tokens': 0, '_input_tokens': 681, '_output_tokens': 113}",
+      "duration": 3.922102689743042
+    },
+    {
+      "test_id": "IT-005",
+      "name": "Haiku \u2192 Sonnet Phase 2",
+      "status": "PASS",
+      "details": "Entry: 2847.5, Cost: $0.0276",
+      "duration": 27.966728925704956
+    },
+    {
+      "test_id": "IT-006",
+      "name": "AI Scan \u2192 Journal Intelligence",
+      "status": "PASS",
+      "details": "MUNJALSHOW: Hold",
+      "duration": 5.534934759140015
+    },
+    {
+      "test_id": "IT-007",
+      "name": "Closed Trades \u2192 Self-Learning",
+      "status": "PASS",
+      "details": "Win rate: 18.9% from 37 trades",
+      "duration": 0.002079486846923828
+    },
+    {
+      "test_id": "IT-008",
+      "name": "Self-Learning \u2192 Dynamic Context",
+      "status": "PASS",
+      "details": "Context: 107 chars",
+      "duration": 0.001970052719116211
+    },
+    {
+      "test_id": "IT-009",
+      "name": "Scanner \u2192 Telegram Event Alerts",
+      "status": "PASS",
+      "details": "Test alert sent in 1.0s",
+      "duration": 1.033808946609497
+    },
+    {
+      "test_id": "IT-010",
+      "name": "EOD \u2192 Telegram Briefs",
+      "status": "PASS",
+      "details": "EOD brief sent in 1.1s",
+      "duration": 1.1411478519439697
+    },
+    {
+      "test_id": "IT-016",
+      "name": "Complete EOD Flow",
+      "status": "PASS",
+      "details": "Full pipeline: 10 stocks \u2192 0 filtered \u2192 CSV in 1.1s",
+      "duration": 1.1298787593841553
+    },
+    {
+      "test_id": "IT-017",
+      "name": "Live Monitoring",
+      "status": "PASS",
+      "details": "SL/Target/Entry alert logic verified in 0.0s",
+      "duration": 6.699562072753906e-05
+    }
+  ],
+  "summary": {
+    "passed": 11,
+    "failed": 1,
+    "skipped": 0
+  }
+}
