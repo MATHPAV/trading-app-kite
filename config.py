@@ -31,7 +31,7 @@ PARALLEL_WORKERS: int = int(os.getenv("PARALLEL_WORKERS", "3"))
 # Scanner thresholds
 # ------------------------------------------------------------------
 # Default confidence threshold for Sonnet verdicts (1-10 scale)
-SCANNER_THRESHOLD: int = int(os.getenv("SCANNER_THRESHOLD", "6"))
+SCANNER_THRESHOLD: int = int(os.getenv("SCANNER_THRESHOLD", "7"))
 
 # Number of stocks to process in test mode
 TEST_MODE_STOCK_COUNT: int = int(os.getenv("TEST_MODE_STOCK_COUNT", "5"))
@@ -60,8 +60,9 @@ VOLUME_MULTIPLIER: float = float(os.getenv("VOLUME_MULTIPLIER", "1.5"))
 # AI models
 # ------------------------------------------------------------------
 HAIKU_MODEL: str = os.getenv("HAIKU_MODEL", "claude-haiku-4-5-20251001")
-SONNET_MODEL: str = os.getenv("SONNET_MODEL", "claude-sonnet-4-6")
+SONNET_MODEL: str = os.getenv("SONNET_MODEL", "claude-sonnet-5")
 GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "anthropic")
 
 # temperature=0 always — same stock + same data = same verdict
 AI_TEMPERATURE: float = 0.0

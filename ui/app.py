@@ -218,6 +218,7 @@ tab_labels = [
     "Charts",
     "Journal",
     "Reports",
+    "🔬 Intelligence",
 ]
 
 tabs = st.tabs(tab_labels)
@@ -261,6 +262,10 @@ with tabs[5]:
 with tabs[6]:
     from ui.reports_tab import render_reports
     render_reports()
+
+with tabs[7]:
+    from ui.intelligence_tab import render_intelligence_tab
+    render_intelligence_tab()
 
 # ---------------------------------------------------------------------------
 # Auto-refresh every 30 seconds during market hours (9:15 AM - 3:30 PM)

@@ -82,8 +82,8 @@ def format_evening_summary(
         if sym in sonnet_results:
             merged[sym].update(sonnet_results[sym])
 
-    take_trade = [s for s, r in merged.items() if r.get("verdict") == "TAKE TRADE"]
-    wait = [s for s, r in merged.items() if r.get("verdict") in ("WAIT", "WATCH")]
+    take_trade = [s for s, r in merged.items() if r.get("verdict") in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY")]
+    wait = [s for s, r in merged.items() if r.get("verdict") in ("WAIT", "WATCH", "SONNET_REVIEW") and r.get("verdict") != "SKIP"]
 
     pnl_sign = "+" if portfolio_pnl >= 0 else ""
     lines = [

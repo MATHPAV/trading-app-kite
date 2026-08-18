@@ -174,12 +174,15 @@ def render_scanner():
             progress.progress(60)
 
             import os
-            anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+            anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+            openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+            groq_key = os.getenv("GROQ_API_KEY", "").strip()
+            has_llm_key = bool(anthropic_key or openrouter_key or groq_key)
 
             scan_summary = {}
             sonnet_results = {}
 
-            if anthropic_key:
+            if has_llm_key:
                 try:
                     import anthropic
                     from scanner.groq_scanner import scan_all as groq_scan_all
@@ -188,7 +191,7 @@ def render_scanner():
                     from scanner.scan_history import should_rescan, log_scan_result, get_sonnet_watchlist
                     from news import get_all_news
 
-                    client = anthropic.Anthropic(api_key=anthropic_key)
+                    client = anthropic.Anthropic(api_key=anthropic_key) if anthropic_key else None
 
                     # ─── DEDUP: Check scan history (7-day cache) ───
                     # Skip dedup in test mode — always scan fresh
@@ -439,19 +442,25 @@ def render_scanner():
                         f"**{watch_count_code}** WATCH | {skip_count_code} SKIP"
                     )
 
-                    # Filter: SONNET_REVIEW stocks with depth ≤ 10% go to Primary Scanner (Groq)
+                    # Filter: Include all candidate stocks with verdict in (SONNET_REVIEW, WATCH) for scanning
                     stocks_for_groq = {}
                     depth_filtered = 0
                     for sym, data in indicator_data.items():
-                        if code_scores.get(sym, {}).get("verdict") != "SONNET_REVIEW":
+                        cs_verdict = code_scores.get(sym, {}).get("verdict", "SKIP")
+                        if cs_verdict == "SKIP":
                             continue
-                        if data.get("sl_depth_pct", 0) > 10:
+                        if data.get("sl_depth_pct", 0) > 15:
                             depth_filtered += 1
                             continue
                         stocks_for_groq[sym] = data
 
+                    # Fallback: if all stocks were filtered by depth, include top 10 stocks regardless of depth
+                    if not stocks_for_groq and indicator_data:
+                        for sym in list(indicator_data.keys())[:10]:
+                            stocks_for_groq[sym] = indicator_data[sym]
+
                     if depth_filtered:
-                        st.caption(f"⚠️ {depth_filtered} stocks skipped (SL depth > 10% — too extended)")
+                        st.caption(f"⚠️ {depth_filtered} stocks skipped (SL depth > 15% — too extended)")
 
                     # Step 2: Primary Scanner (Groq — free)
                     status_text.text(f"Step 2/3: Primary Scanner (Groq) reviewing {len(stocks_for_groq)} stocks...")
@@ -491,14 +500,16 @@ def render_scanner():
                         if r.get("verdict") != "SKIP":
                             st.write(f"  [{r.get('track_code', '?')}] {sym}: score={r.get('score', 0)}, verdict={r.get('verdict')}")
 
-                    # Filter: only SONNET_REVIEW goes to Detailed Scanner
-                    stocks_for_sonnet = [
-                        s for s, r in scan_summary.items()
-                        if r.get("verdict") == "SONNET_REVIEW"
+                    # Filter: Only high-conviction candidates (verdict in SONNET_REVIEW, TAKE TRADE with score >= threshold) go to Sonnet Detailed Scanner
+                    qualified_sonnet_stocks = [
+                        (s, r.get("score", 0)) for s, r in scan_summary.items()
+                        if r.get("verdict") in ("SONNET_REVIEW", "TAKE TRADE") and r.get("score", 0) >= haiku_threshold
                     ]
-                    wait_stocks = [s for s, r in scan_summary.items() if r.get("verdict") == "WATCH"]
+                    # Sort by score descending and cap at top 15 candidates
+                    qualified_sonnet_stocks.sort(key=lambda x: -x[1])
+                    stocks_for_sonnet = [s for s, score in qualified_sonnet_stocks[:15]]
 
-                    st.info(f"🎯 {len(stocks_for_sonnet)} → Detailed Scanner (Sonnet) | {len(wait_stocks)} WATCH | {skip_count_code} SKIP")
+                    st.info(f"🎯 **{len(stocks_for_sonnet)}** High-Conviction Candidates (Score ≥ {haiku_threshold}) → Detailed Scanner (Claude 3.5 Sonnet)")
 
                     # Step 3: Detailed Scanner (Sonnet)
                     if stocks_for_sonnet:

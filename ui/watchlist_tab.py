@@ -9,7 +9,7 @@ Layout:
 
 import streamlit as st
 import time as _time
-from datetime import datetime, time as dt_time
+from datetime import datetime, date, timedelta, time as dt_time
 
 
 def _is_market_hours() -> bool:
@@ -128,16 +128,22 @@ def render_watchlist():
         total_pnl += pnl
         total_risk_at_sl += (entry - sl) * qty if sl else 0
 
+        t1 = float(pos.get("t1", 0.0)) if pos.get("t1") else 0.0
+        t2 = float(pos.get("t2", 0.0)) if pos.get("t2") else 0.0
+
         # Status determination
         if sl and current <= sl:
             status = "SL HIT"
             status_color = "#f87171"
+        elif t2 and current >= t2:
+            status = "T2 MET — EXIT"
+            status_color = "#7ee081"
+        elif t1 and current >= t1:
+            status = "T1 MET — HOLD FOR T2"
+            status_color = "#7ee081"
         elif dist_sl_pct < 3:
             status = "NEAR SL"
             status_color = "#f87171"
-        elif pnl_pct >= entry * 0.01 if entry else False:  # >= 1R profit
-            status = "BE SET"
-            status_color = "#2196f3"
         elif pnl >= 0:
             status = "HOLD"
             status_color = "#7ee081"
@@ -443,6 +449,7 @@ def render_watchlist():
 def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
     """Render a single stock card with Sonnet analysis."""
     from sector_map import get_sector
+    from datetime import date
 
     score = sonnet.get("score", 0)
     pattern_setup = sonnet.get("pattern_setup", {})
@@ -450,46 +457,53 @@ def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
     sector = get_sector(sym)
     track_code = sonnet.get("track_code", sonnet.get("track", "")[:1] if sonnet.get("track") else "")
     track_label = f"[{track_code}] " if track_code else ""
+    
+    scan_date = sonnet.get("scan_date", "")
+    is_latest = sonnet.get("is_latest", False)
+    if is_latest or scan_date == date.today().isoformat():
+        date_badge = f"🟢 Today ({scan_date})"
+    elif scan_date:
+        date_badge = f"📅 {scan_date}"
+    else:
+        date_badge = ""
 
-    st.markdown(f"### {track_label}{sym} — {score}/10 | {pattern}")
+    date_str = f" | {date_badge}" if date_badge else ""
+    st.markdown(f"### {track_label}{sym} — {score}/10{date_str} | {pattern}")
     st.caption(f"Sector: {sector}")
 
     if pattern_setup.get("description"):
         st.markdown(f"_{pattern_setup['description']}_")
 
     trade_setup = sonnet.get("trade_setup", {})
-    entry = trade_setup.get("entry", sonnet.get("entry", "—"))
-    sl = trade_setup.get("sl", sonnet.get("sl", "—"))
-    t1 = trade_setup.get("t1", sonnet.get("t1", "—"))
-    t2 = trade_setup.get("t2", sonnet.get("t2", "—"))
-    rr = trade_setup.get("rr_ratio", sonnet.get("rr_ratio", "—"))
+    entry = trade_setup.get("entry") or sonnet.get("entry") or sonnet.get("close")
+    sl = trade_setup.get("sl") or sonnet.get("sl") or sonnet.get("sl_anchor")
+    t1 = trade_setup.get("t1") or sonnet.get("t1")
+    t2 = trade_setup.get("t2") or sonnet.get("t2")
+    rr = trade_setup.get("rr_ratio") or sonnet.get("rr_ratio")
 
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Entry", f"₹{entry}")
-    c2.metric("SL", f"₹{sl}")
-    c3.metric("T1", f"₹{t1}")
-    c4.metric("T2", f"₹{t2}")
-    c5.metric("R:R", rr)
+    has_real_metrics = isinstance(entry, (int, float)) or isinstance(sl, (int, float))
+
+    if has_real_metrics:
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Entry", f"₹{entry:.2f}" if isinstance(entry, (int, float)) else str(entry or "—"))
+        c2.metric("SL", f"₹{sl:.2f}" if isinstance(sl, (int, float)) else str(sl or "—"))
+        c3.metric("T1", f"₹{t1:.2f}" if isinstance(t1, (int, float)) else str(t1 or "—"))
+        c4.metric("T2", f"₹{t2:.2f}" if isinstance(t2, (int, float)) else str(t2 or "—"))
+        c5.metric("R:R", str(rr or "2.0x"))
+    else:
+        st.info(f"📊 Primary Technical Scan — Score: {score}/10 | Qualified Watch Candidate")
 
     if trade_setup.get("entry_reasoning"):
         st.caption(f"Entry: {trade_setup['entry_reasoning']}")
     if trade_setup.get("sl_reasoning"):
         st.caption(f"SL: {trade_setup['sl_reasoning']}")
 
-    indicators = sonnet.get("indicators", {})
-    if indicators:
-        with st.expander("🔑 Indicators"):
-            for k, v in indicators.items():
-                st.markdown(f"**{k.upper()}:** {v}")
-
-    risk = sonnet.get("risk_assessment", {})
-    if risk:
-        fbr = risk.get("false_breakout_risk", "—")
-        st.markdown(f"**Risk:** {fbr} | **Conviction:** {risk.get('conviction', '—')}")
-
-    thesis = sonnet.get("thesis", sonnet.get("summary", ""))
+    thesis = sonnet.get("summary") or sonnet.get("thesis")
     if thesis:
-        st.markdown(f"**Thesis:** {thesis}")
+        risk_level = sonnet.get("risk_level", "MEDIUM")
+        conviction = sonnet.get("conviction", f"{score}/10")
+        with st.expander(f"Risk: {risk_level} | Conviction: {conviction}", expanded=True):
+            st.markdown(f"**Sonnet Thesis & Rationale:** {thesis}")
 
     if show_log_button:
         if st.button(f"📝 Log Trade — {sym}", key=f"tt_{sym}"):
@@ -503,27 +517,27 @@ def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
 
 
 def render_act_tab():
-    """Merged Take Trade + Wait tab with filter chips."""
+    """Act tab showing ONLY genuine Sonnet-analyzed recommendations with full metrics & thesis summaries."""
     from sector_map import get_sector
     from scanner.scan_history import _get_conn
     from datetime import date, timedelta
     import json
 
-    st.markdown("## Act — v2")  # Version marker to confirm new code is running
-
-    # Load directly from DB every time — no session state dependency
     conn = _get_conn()
-    cutoff = (date.today() - timedelta(days=7)).isoformat()
+    cutoff = (date.today() - timedelta(days=30)).isoformat()
     rows = conn.execute("""
         SELECT symbol, haiku_score, haiku_verdict, haiku_pattern, sonnet_result, scan_date, created_at
         FROM scan_history
-        WHERE scan_date >= ? AND sonnet_result IS NOT NULL
+        WHERE scan_date >= ?
+          AND sonnet_result IS NOT NULL
           AND haiku_pattern NOT LIKE '%INVALIDATED%'
-        ORDER BY created_at DESC, id DESC
+        ORDER BY scan_date DESC, created_at DESC, id DESC
     """, (cutoff,)).fetchall()
     conn.close()
 
-    st.caption(f"DB: {len(rows)} rows with sonnet data (last 7 days)")
+    if not rows:
+        st.info("ℹ️ No genuine Sonnet recommendations available in scan history.")
+        return
 
     sonnet_results = {}
     seen = set()
@@ -531,20 +545,46 @@ def render_act_tab():
         sym = r["symbol"]
         if sym in seen:
             continue
-        seen.add(sym)
         try:
             sonnet_data = json.loads(r["sonnet_result"])
-            sonnet_data["score"] = r["haiku_score"]
-            if "verdict" not in sonnet_data:
-                sonnet_data["verdict"] = r["haiku_verdict"]
-            sonnet_data["from_cache"] = False
+            if "error" in sonnet_data or float(sonnet_data.get("score") or 0) == 0:
+                continue
+
+            raw_v = str(sonnet_data.get("verdict")).strip().upper()
+            if raw_v == "SKIP":
+                continue
+
+            # MUST have a real Sonnet trade setup or thesis payload
+            trade_setup = sonnet_data.get("trade_setup", {})
+            entry_val = trade_setup.get("entry") or sonnet_data.get("entry")
+            thesis_val = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or "").strip()
+
+            if not entry_val and (not thesis_val or thesis_val in ("None", "NO THESIS", "—")):
+                continue
+
+            seen.add(sym)
+            sonnet_data["symbol"] = sym
+            sonnet_data["score"] = float(sonnet_data.get("score") or r["haiku_score"] or 0)
+
+            # Categorize into Take Trade vs Watch strictly based on Sonnet analysis
+            if raw_v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY"):
+                sonnet_data["verdict"] = "TAKE TRADE"
+            elif raw_v in ("WATCH", "WAIT", "HOLD", "SONNET_REVIEW"):
+                sonnet_data["verdict"] = "WATCH"
+            else:
+                sonnet_data["verdict"] = "SKIP"
+
+            pattern_info = sonnet_data.get("pattern_setup", {})
+            sonnet_data["pattern"] = pattern_info.get("pattern") or sonnet_data.get("pattern") or r["haiku_pattern"] or "Breakout Setup"
+            sonnet_data["summary"] = thesis_val
+            sonnet_data["scan_date"] = r["scan_date"]
+            sonnet_data["created_at"] = r["created_at"]
             sonnet_data["days_ago"] = (date.today() - date.fromisoformat(r["scan_date"])).days
-            loaded_sym = sonnet_data
-            sonnet_results[sym] = loaded_sym
-        except (json.JSONDecodeError, TypeError):
+            sonnet_results[sym] = sonnet_data
+        except Exception:
             pass
 
-    scan_results = st.session_state.get("scan_results", {})
+    st.caption(f"DB: {len(sonnet_results)} genuine Sonnet-scanned recommendations loaded")
 
     # Filter chips
     act_filter = st.radio(
@@ -557,29 +597,9 @@ def render_act_tab():
     if act_filter == "Take Trade":
         filtered = {s: r for s, r in sonnet_results.items() if r.get("verdict", "") == "TAKE TRADE"}
     elif act_filter == "Watch":
-        # Watch stocks from sonnet_results (includes WAIT and WATCH verdicts)
-        filtered = {s: r for s, r in sonnet_results.items() if r.get("verdict", "") in ("WAIT", "WATCH")}
+        filtered = {s: r for s, r in sonnet_results.items() if r.get("verdict", "") == "WATCH"}
     else:
-        filtered = {s: r for s, r in sonnet_results.items()
-                    if r.get("verdict", "") in ("TAKE TRADE", "WAIT", "WATCH")}
-
-    if not filtered:
-        st.error(f"No stocks in '{act_filter}' filter.")
-        st.markdown(f"**Debug info:**")
-        st.markdown(f"- DB rows loaded: {len(rows)}")
-        st.markdown(f"- Unique stocks parsed: {len(sonnet_results)}")
-        verdicts = {}
-        for s, r in sonnet_results.items():
-            v = r.get("verdict", "MISSING")
-            verdicts[v] = verdicts.get(v, 0) + 1
-        st.markdown(f"- Verdicts breakdown: {verdicts}")
-        today_count = sum(1 for s, r in sonnet_results.items() if r.get("days_ago") == 0)
-        st.markdown(f"- Today's stocks: {today_count}")
-        # Show first 5
-        for sym in list(sonnet_results.keys())[:5]:
-            r = sonnet_results[sym]
-            st.caption(f"  {sym}: verdict='{r.get('verdict')}' score={r.get('score')} days_ago={r.get('days_ago')}")
-        return
+        filtered = {s: r for s, r in sonnet_results.items() if r.get("verdict", "") in ("TAKE TRADE", "WATCH")}
 
     # Search bar
     search = st.text_input("🔍 Search", placeholder="Symbol, sector, or pattern...", key="act_search")
@@ -589,19 +609,16 @@ def render_act_tab():
             s: r for s, r in filtered.items()
             if query in s.upper()
             or query in get_sector(s).upper()
-            or query in r.get("pattern_setup", {}).get("pattern", r.get("pattern", "")).upper()
+            or query in r.get("pattern", "").upper()
         }
 
-    st.markdown(f"**{len(filtered)} stocks**")
+    st.markdown(f"**{len(filtered)} Genuine Sonnet Recommendations**")
 
-    # Render cards sorted by date (newest first)
-    for sym, sonnet in sorted(filtered.items(), key=lambda x: x[1].get("days_ago", 0)):
-        if sonnet.get("trade_setup") or sonnet.get("entry"):
-            _render_stock_card(sym, sonnet, show_log_button=True)
-        else:
-            # Minimal card for Wait stocks without Sonnet data
-            score = sonnet.get("score", 0)
-            pattern = sonnet.get("pattern", "—")
-            st.markdown(f"**{sym}** — {score}/10 | {pattern}")
-            st.caption(f"Sector: {get_sector(sym)}")
-            st.divider()
+    # Render cards arranged strictly by scan date DESC and score DESC
+    sorted_stocks = sorted(
+        filtered.items(),
+        key=lambda x: (x[1].get("days_ago", 0), -float(x[1].get("score", 0) or 0))
+    )
+
+    for sym, sonnet in sorted_stocks:
+        _render_stock_card(sym, sonnet, show_log_button=True)

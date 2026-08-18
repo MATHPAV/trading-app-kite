@@ -151,6 +151,58 @@ class TestJournalDB:
         assert "by_sector" in rates
         assert "by_market_condition" in rates
 
+    def test_get_roi_metrics_empty(self):
+        from journal.journal_db import get_roi_metrics
+
+        metrics = get_roi_metrics()
+        assert metrics["monthly_roi"] == 0.0
+        assert metrics["monthly_pnl"] == 0.0
+        assert metrics["ytd_roi"] == 0.0
+        assert metrics["ytd_pnl"] == 0.0
+        assert metrics["total_roi"] == 0.0
+        assert metrics["monthly_breakdown"] == []
+
+    def test_get_roi_metrics_calculates_monthly_and_ytd(self):
+        from datetime import date
+        from journal.journal_db import log_trade, update_outcome, get_roi_metrics
+
+        # Trade 1: Current month (2026-08) -> Entry 2000, Qty 10 (Inv 20,000), Exit 2200 (P&L +2,000)
+        id1 = log_trade(_sample_trade(entry_price=2000.0, quantity=10, entry_date="2026-08-01"))
+        update_outcome(id1, "T1_HIT", 2200.0, "2026-08-10")
+
+        # Trade 2: Previous month same year (2026-07) -> Entry 1000, Qty 10 (Inv 10,000), Exit 900 (P&L -1,000)
+        id2 = log_trade(_sample_trade(entry_price=1000.0, quantity=10, entry_date="2026-07-01"))
+        update_outcome(id2, "SL_HIT", 900.0, "2026-07-15")
+
+        # Trade 3: Previous year (2025-12) -> Entry 1000, Qty 10 (Inv 10,000), Exit 1200 (P&L +2,000)
+        id3 = log_trade(_sample_trade(entry_price=1000.0, quantity=10, entry_date="2025-12-01"))
+        update_outcome(id3, "T1_HIT", 1200.0, "2025-12-20")
+
+        target_date = date(2026, 8, 13)
+        metrics = get_roi_metrics(target_date)
+
+        # Monthly (2026-08): P&L +2000, Inv 20000 -> ROI = 10.0%
+        assert metrics["monthly_pnl"] == 2000.0
+        assert metrics["monthly_invested"] == 20000.0
+        assert metrics["monthly_roi"] == 10.0
+        assert metrics["monthly_trades_count"] == 1
+
+        # YTD (2026): P&L (+2000 - 1000 = 1000), Inv (20000 + 10000 = 30000) -> ROI = 3.33%
+        assert metrics["ytd_pnl"] == 1000.0
+        assert metrics["ytd_invested"] == 30000.0
+        assert metrics["ytd_roi"] == 3.33
+        assert metrics["ytd_trades_count"] == 2
+
+        # Total: P&L (+2000 - 1000 + 2000 = 3000), Inv (20000 + 10000 + 10000 = 40000) -> ROI = 7.5%
+        assert metrics["total_pnl"] == 3000.0
+        assert metrics["total_invested"] == 40000.0
+        assert metrics["total_roi"] == 7.5
+        assert metrics["total_trades_count"] == 3
+
+        # Breakdown verification
+        bd_months = [item["month"] for item in metrics["monthly_breakdown"]]
+        assert bd_months == ["2026-08", "2026-07", "2025-12"]
+
 
 # ---------------------------------------------------------------------------
 # journal_intelligence tests

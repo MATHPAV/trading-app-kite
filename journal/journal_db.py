@@ -8,6 +8,8 @@ Schema auto-created if not exists.
 import logging
 import os
 import sqlite3
+from collections import defaultdict
+from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
@@ -44,6 +46,19 @@ CREATE TABLE IF NOT EXISTS trades (
 """
 
 
+_CREATE_FILTER_REJECTIONS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS filter_rejections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    trigger_value REAL,
+    threshold REAL,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+"""
+
+
 def _get_db_path() -> Path:
     """Return the database path (allows override for testing)."""
     return _DB_PATH
@@ -56,6 +71,7 @@ def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
     conn.execute(_CREATE_TABLE_SQL)
+    conn.execute(_CREATE_FILTER_REJECTIONS_TABLE_SQL)
     conn.commit()
     return conn
 
@@ -465,3 +481,153 @@ def delete_trade(trade_id: int) -> bool:
         return cursor.rowcount > 0
     finally:
         conn.close()
+
+
+def log_filter_rejection(
+    scan_date: str,
+    symbol: str,
+    rule: str,
+    trigger_value: Optional[float] = None,
+    threshold: Optional[float] = None,
+) -> int:
+    """
+    Log a pre-AI filter rejection (EARNINGS_PROXIMITY, DEPTH_BAND, EXPECTANCY, CONCURRENCY).
+
+    Returns:
+        Inserted rejection ID.
+    """
+    conn = _get_conn()
+    try:
+        cursor = conn.execute(
+            """
+            INSERT INTO filter_rejections (scan_date, symbol, rule, trigger_value, threshold)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (scan_date, symbol, rule, trigger_value, threshold),
+        )
+        conn.commit()
+        return cursor.lastrowid
+    finally:
+        conn.close()
+
+
+def get_filter_rejections(scan_date: Optional[str] = None) -> list[dict[str, Any]]:
+    """
+    Return logged filter rejections (optionally filtered by scan_date).
+    """
+    conn = _get_conn()
+    try:
+        if scan_date:
+            rows = conn.execute(
+                "SELECT * FROM filter_rejections WHERE scan_date = ? ORDER BY id DESC",
+                (scan_date,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM filter_rejections ORDER BY id DESC"
+            ).fetchall()
+        return [_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+
+def get_roi_metrics(target_date: Optional[date] = None) -> dict[str, Any]:
+    """
+    Calculate Monthly ROI, YTD ROI, Total ROI, and monthly breakdown from closed trades.
+
+    ROI % = (Net P&L / Capital Invested) * 100
+
+    Args:
+        target_date: Optional reference date (defaults to date.today()).
+
+    Returns:
+        Dict with keys:
+            - monthly_roi: float (%)
+            - monthly_pnl: float (₹)
+            - monthly_invested: float (₹)
+            - monthly_trades_count: int
+            - ytd_roi: float (%)
+            - ytd_pnl: float (₹)
+            - ytd_invested: float (₹)
+            - ytd_trades_count: int
+            - total_roi: float (%)
+            - total_pnl: float (₹)
+            - total_invested: float (₹)
+            - total_trades_count: int
+            - monthly_breakdown: list of dicts sorted by month DESC
+    """
+    closed = get_closed_trades()
+    ref_date = target_date or date.today()
+    current_month_str = ref_date.strftime("%Y-%m")
+    current_year_str = str(ref_date.year)
+
+    monthly_closed = []
+    ytd_closed = []
+    m_groups: dict[str, dict[str, Any]] = defaultdict(lambda: {"pnl": 0.0, "invested": 0.0, "count": 0})
+
+    for t in closed:
+        pnl = float(t.get("pnl") or 0.0)
+        entry_price = float(t.get("entry_price") or 0.0)
+        quantity = float(t.get("quantity") or 0)
+        invested = entry_price * quantity
+        d_str = t.get("exit_date") or t.get("entry_date") or ""
+
+        if d_str.startswith(current_month_str):
+            monthly_closed.append(t)
+
+        if d_str.startswith(current_year_str):
+            ytd_closed.append(t)
+
+        if len(d_str) >= 7:
+            m_key = d_str[:7]
+            m_groups[m_key]["pnl"] += pnl
+            m_groups[m_key]["invested"] += invested
+            m_groups[m_key]["count"] += 1
+
+    # Monthly stats
+    m_pnl = sum(float(t.get("pnl") or 0.0) for t in monthly_closed)
+    m_inv = sum(float(t.get("entry_price") or 0.0) * float(t.get("quantity") or 0) for t in monthly_closed)
+    m_roi = round((m_pnl / m_inv * 100.0), 2) if m_inv > 0 else 0.0
+
+    # YTD stats
+    y_pnl = sum(float(t.get("pnl") or 0.0) for t in ytd_closed)
+    y_inv = sum(float(t.get("entry_price") or 0.0) * float(t.get("quantity") or 0) for t in ytd_closed)
+    y_roi = round((y_pnl / y_inv * 100.0), 2) if y_inv > 0 else 0.0
+
+    # Total stats
+    t_pnl = sum(float(t.get("pnl") or 0.0) for t in closed)
+    t_inv = sum(float(t.get("entry_price") or 0.0) * float(t.get("quantity") or 0) for t in closed)
+    t_roi = round((t_pnl / t_inv * 100.0), 2) if t_inv > 0 else 0.0
+
+    # Monthly breakdown
+    monthly_breakdown = []
+    for m_key in sorted(m_groups.keys(), reverse=True):
+        pnl = m_groups[m_key]["pnl"]
+        inv = m_groups[m_key]["invested"]
+        cnt = m_groups[m_key]["count"]
+        roi = round((pnl / inv * 100.0), 2) if inv > 0 else 0.0
+        monthly_breakdown.append({
+            "month": m_key,
+            "pnl": round(pnl, 2),
+            "invested": round(inv, 2),
+            "roi": roi,
+            "count": cnt,
+        })
+
+    return {
+        "monthly_roi": m_roi,
+        "monthly_pnl": round(m_pnl, 2),
+        "monthly_invested": round(m_inv, 2),
+        "monthly_trades_count": len(monthly_closed),
+        "ytd_roi": y_roi,
+        "ytd_pnl": round(y_pnl, 2),
+        "ytd_invested": round(y_inv, 2),
+        "ytd_trades_count": len(ytd_closed),
+        "total_roi": t_roi,
+        "total_pnl": round(t_pnl, 2),
+        "total_invested": round(t_inv, 2),
+        "total_trades_count": len(closed),
+        "monthly_breakdown": monthly_breakdown,
+    }
+

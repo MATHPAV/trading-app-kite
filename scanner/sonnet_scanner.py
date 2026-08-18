@@ -7,6 +7,7 @@ Sequential execution (not parallel) to manage costs.
 
 import json
 import logging
+import os
 from typing import Any
 
 import config
@@ -75,16 +76,53 @@ def deep_dive(
     system_content = messages[0]["content"]
     user_content = messages[1]["content"]
 
-    response = client.messages.create(
-        model=SONNET_MODEL,
-        max_tokens=SONNET_MAX_TOKENS,
-        temperature=0,
-        cache_control={"type": "ephemeral"},
-        system=system_content,
-        messages=[{"role": "user", "content": user_content}],
-    )
+    # Executing Phase 2 Deep-Dive using Claude 3.5 Sonnet
+    # -----------------------------------------------------------------------
+    # Native Anthropic API EXCLUSIVELY (OpenRouter completely removed)
+    # -----------------------------------------------------------------------
+    anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    if not anthropic_key:
+        raise ValueError("ANTHROPIC_API_KEY is missing in environment (.env). Native Anthropic API key is required for Secondary Scanner.")
 
-    raw_text = response.content[0].text
+    import anthropic
+    client = anthropic.Anthropic(api_key=anthropic_key)
+
+    candidate_models = [
+        "claude-sonnet-5",
+        config.SONNET_MODEL,
+        "claude-3-7-sonnet-latest",
+        "claude-3-5-sonnet-latest",
+    ]
+
+    raw_text = ""
+    cost = 0.0
+    last_error = None
+
+    for sonnet_model in candidate_models:
+        if not sonnet_model:
+            continue
+        try:
+            logger.info("%s: Executing Phase 2 deep-dive via Native Anthropic API (%s)...", symbol, sonnet_model)
+            response = client.messages.create(
+                model=sonnet_model,
+                max_tokens=SONNET_MAX_TOKENS,
+                cache_control={"type": "ephemeral"},
+                system=system_content,
+                messages=[{"role": "user", "content": user_content}],
+            )
+            raw_text = "".join([b.text for b in response.content if hasattr(b, "text")])
+            input_tokens = getattr(response.usage, "input_tokens", 0)
+            output_tokens = getattr(response.usage, "output_tokens", 0)
+            cost = (input_tokens * 3.0 + output_tokens * 15.0) / 1_000_000.0
+            if raw_text:
+                break
+        except Exception as exc:
+            last_error = exc
+            logger.warning("%s: Anthropic model '%s' returned error (%s) — trying next alias...", symbol, sonnet_model, exc)
+
+    if not raw_text:
+        raise ValueError(f"Failed to generate Sonnet deep-dive analysis for {symbol} via Native Anthropic API: {last_error}")
+
     cleaned = _strip_json_fences(raw_text)
 
     try:
@@ -139,11 +177,11 @@ def deep_dive(
             logger.warning("%s: Sonnet missing field '%s'", symbol, field)
 
     # Track tokens
-    usage = response.usage
-    input_tokens = getattr(usage, "input_tokens", 0)
-    output_tokens = getattr(usage, "output_tokens", 0)
-    cache_read = getattr(usage, "cache_read_input_tokens", 0)
-    cache_write = getattr(usage, "cache_creation_input_tokens", 0)
+    usage = getattr(response, "usage", None) if "response" in locals() and response else None
+    input_tokens = getattr(usage, "input_tokens", 0) if usage else 0
+    output_tokens = getattr(usage, "output_tokens", 0) if usage else 0
+    cache_read = getattr(usage, "cache_read_input_tokens", 0) if usage else 0
+    cache_write = getattr(usage, "cache_creation_input_tokens", 0) if usage else 0
 
     result["_cache_read_tokens"] = cache_read
     result["_cache_write_tokens"] = cache_write
