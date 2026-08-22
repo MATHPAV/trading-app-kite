@@ -123,10 +123,38 @@ st.markdown("""
 .stApp {
     background: #0a0f14;
     color: #f8fafc;
-    font-family: 'Inter', -apple-system, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 [data-testid="stMainBlockContainer"] {
     padding: 0.5rem 1.5rem 2rem 1.5rem;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   STREAMLIT EXPANDER & THESIS RIBBON OVERRIDES (Fix White Ribbon)
+   ═══════════════════════════════════════════════════════════════ */
+[data-testid="stExpander"], details {
+    background-color: #111b24 !important;
+    border: 1px solid #253340 !important;
+    border-radius: 8px !important;
+    color: #eaf7ef !important;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.4) !important;
+}
+[data-testid="stExpander"] summary, details summary {
+    background-color: #15222e !important;
+    color: #7ee081 !important;
+    border-bottom: 1px solid #253340 !important;
+    font-weight: 600 !important;
+    padding: 10px 14px !important;
+    font-size: 0.9rem !important;
+}
+[data-testid="stExpanderDetails"], details > div {
+    background-color: #111b24 !important;
+    color: #eaf7ef !important;
+    padding: 14px !important;
+}
+[data-testid="stExpander"] p, [data-testid="stExpander"] span, details p, details span, details div {
+    color: #eaf7ef !important;
+    background-color: transparent !important;
 }
 
 /* ═══════════════════════════════════════════════════════════════
