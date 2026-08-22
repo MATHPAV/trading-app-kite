@@ -98,6 +98,67 @@ CREATE TABLE IF NOT EXISTS kb_proposals (
 );
 """
 
+_CREATE_WEEKLY_POST_MORTEMS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS weekly_post_mortems (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    analysis_date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    original_verdict TEXT,
+    pattern TEXT,
+    primary_driver TEXT,
+    external_shock_flag INTEGER DEFAULT 0,
+    shock_description TEXT,
+    indicator_behavior_summary TEXT,
+    outcome_verdict TEXT,
+    key_learnings TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_TRADE_AUDIT_RECORDS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS trade_audit_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    audit_type TEXT NOT NULL,
+    setup_date TEXT NOT NULL,
+    setup_pattern TEXT,
+    tool_recommendation TEXT NOT NULL,
+    user_action TEXT NOT NULL,
+    divergence_type TEXT,
+    target_met_date TEXT,
+    return_pct REAL DEFAULT 0.0,
+    pnl_impact_inr REAL DEFAULT 0.0,
+    r_impact REAL DEFAULT 0.0,
+    root_cause_analysis TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_POSITION_REVIEWS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS position_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    review_date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    entry_price REAL NOT NULL,
+    sl_anchor REAL NOT NULL,
+    t1 REAL NOT NULL,
+    verdict TEXT NOT NULL,
+    verdict_reason TEXT NOT NULL,
+    conviction INTEGER,
+    thesis_status TEXT,
+    revised_sl_current REAL,
+    risk_flags TEXT,
+    payload_hash TEXT,
+    model_id TEXT,
+    window_a TEXT,
+    window_b TEXT,
+    window_c TEXT,
+    window_d TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
 
 def _get_db_path() -> Path:
     """Return the database path (allows override for testing)."""
@@ -207,6 +268,9 @@ def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     conn.execute(_CREATE_SL_UPDATES_TABLE_SQL)
     conn.execute(_CREATE_FILTER_REJECTIONS_TABLE_SQL)
     conn.execute(_CREATE_KB_PROPOSALS_TABLE_SQL)
+    conn.execute(_CREATE_WEEKLY_POST_MORTEMS_TABLE_SQL)
+    conn.execute(_CREATE_TRADE_AUDIT_RECORDS_TABLE_SQL)
+    conn.execute(_CREATE_POSITION_REVIEWS_TABLE_SQL)
     conn.commit()
     _migrate_db(conn)
     return conn
