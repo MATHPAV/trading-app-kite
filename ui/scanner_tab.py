@@ -247,8 +247,11 @@ def render_scanner():
                     import anthropic
                     import importlib
                     import scanner.sonnet_scanner
-                    importlib.reload(scanner.sonnet_scanner)
-                    from scanner.groq_scanner import scan_all as groq_scan_all
+                    try:
+                        from scanner.groq_scanner import scan_all as groq_scan_all
+                    except ImportError:
+                        groq_scan_all = None
+
                     from scanner.sonnet_scanner import deep_dive_all
                     from scanner.rag_retriever import RAGRetriever
                     from scanner.scan_history import should_rescan, log_scan_result, get_sonnet_watchlist
