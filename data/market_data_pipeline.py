@@ -27,14 +27,14 @@ _DB_PATH = Path(__file__).parent.parent / "journal" / "trading_journal.db"
 # Configuration (neutral bands for stance derivation)
 # ---------------------------------------------------------------------------
 
-NEUTRAL_BAND_EQ = 500       # ₹ Cr — equity net below this = NEUTRAL
-NEUTRAL_BAND_FUT = 5000     # contracts — futures OI change below this = NEUTRAL
-NEUTRAL_BAND_OPT = 10000    # contracts — options pressure below this = NEUTRAL
+NEUTRAL_BAND_EQ = 1000       # ₹ Cr — equity net within ±1000 Cr = NEUTRAL
+NEUTRAL_BAND_FUT = 25000     # contracts — daily futures OI change within ±25,000 = NEUTRAL
+NEUTRAL_BAND_OPT = 150000    # contracts — options net pressure within ±1,50,000 = NEUTRAL
 
 PCR_HIGH = 1.3              # PCR above = contrarian BULLISH
 PCR_LOW = 0.7               # PCR below = contrarian BEARISH
 
-# FII Classification table
+# FII Classification table (Naga Prasad Matrix)
 FII_TABLE = {
     ("BUY", "BUY", "BUY"): "SUPER BULLISH",
     ("BUY", "BUY", "SELL"): "BULLISH",
@@ -44,6 +44,13 @@ FII_TABLE = {
     ("SELL", "BUY", "BUY"): "BOTTOM OUT",
     ("SELL", "BUY", "SELL"): "PROFIT BOOKING",
     ("BUY", "SELL", "BUY"): "MIXED (unmapped)",
+    ("NEUTRAL", "NEUTRAL", "NEUTRAL"): "SIDEWAYS / NEUTRAL",
+    ("NEUTRAL", "SELL", "SELL"): "MODERATELY BEARISH",
+    ("NEUTRAL", "BUY", "BUY"): "MODERATELY BULLISH",
+    ("BUY", "NEUTRAL", "BUY"): "BULLISH ACCUMULATION",
+    ("SELL", "NEUTRAL", "SELL"): "BEARISH DISTRIBUTION",
+    ("NEUTRAL", "NEUTRAL", "BUY"): "LEAN BULLISH",
+    ("NEUTRAL", "NEUTRAL", "SELL"): "LEAN BEARISH",
 }
 
 

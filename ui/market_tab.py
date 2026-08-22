@@ -41,9 +41,16 @@ FII_CLASSIFICATION_TABLE = {
 _CLASSIFICATION_COLORS = {
     "SUPER BULLISH": "#7ee081",
     "BULLISH": "#2fc9b8",
+    "MODERATELY BULLISH": "#2fc9b8",
+    "BULLISH ACCUMULATION": "#7ee081",
+    "LEAN BULLISH": "#7ee081",
     "BOTTOM OUT": "#2fc9b8",
     "SIDEWAYS": "#ffb703",
+    "SIDEWAYS / NEUTRAL": "#ffb703",
     "PROFIT BOOKING": "#ffb703",
+    "MODERATELY BEARISH": "#ff5722",
+    "BEARISH DISTRIBUTION": "#f87171",
+    "LEAN BEARISH": "#ff5722",
     "BEARISH": "#f87171",
     "SUPER BEARISH": "#f87171",
     "MIXED (unmapped)": "#8ba39b",
@@ -309,42 +316,56 @@ def render_market_direction():
         eq_net = latest.get("equity_net_cr", 0)
         fut_net = latest.get("futures_net_oi_change", 0)
 
-        # Stance colors: BUY = green, SELL = red, NEUTRAL = grey
+        # Stance colors: BUY/BULLISH = green, SELL/BEARISH = red, NEUTRAL = yellow/grey
         def _stance_color(stance):
-            if stance == "BUY":
+            if stance in ("BUY", "BULLISH"):
                 return "#7ee081"
-            elif stance == "SELL":
+            elif stance in ("SELL", "BEARISH"):
                 return "#f87171"
-            return "#8ba39b"
+            return "#ffb703"
 
-        # Today's stances (big, clear)
+        opt_display = "BULLISH" if opt_stance == "BUY" else ("BEARISH" if opt_stance == "SELL" else "NEUTRAL")
+        opt_subtext = "Call Heavy / Put Write" if opt_stance == "BUY" else ("Put Heavy / Call Write" if opt_stance == "SELL" else "Hedged / Balanced")
+
+        # Weekend check
+        session_date_str = latest.get('date', '')
+        weekend_tag = ""
+        try:
+            from datetime import datetime
+            dt_val = datetime.strptime(session_date_str, "%Y-%m-%d")
+            if dt_val.weekday() >= 5:  # Sat or Sun
+                weekend_tag = " · 📅 Weekend Non-Trading Session (Showing Friday Close)"
+        except Exception:
+            pass
+
+        # Today's stances (big, clear, institutional)
         st.markdown(
-            f"<div style='background:#111b24;border-radius:8px;padding:1.2rem;margin-bottom:1rem;'>"
+            f"<div style='background:#111b24;border-radius:8px;padding:1.2rem;margin-bottom:1rem;border:1px solid #253340;'>"
             f"<div style='display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem;text-align:center;'>"
             # Equity
             f"<div>"
-            f"<div style='color:#8ba39b;font-size:0.75rem;'>Equity</div>"
+            f"<div style='color:#cbd5e1;font-size:0.78rem;font-weight:600;'>Equity Cash</div>"
             f"<div style='font-size:1.8rem;font-weight:bold;color:{_stance_color(eq_stance)};'>{eq_stance}</div>"
-            f"<div style='color:{_stance_color(eq_stance)};font-size:0.8rem;'>₹{eq_net:,.0f} Cr</div>"
+            f"<div style='color:{_stance_color(eq_stance)};font-size:0.82rem;font-weight:600;'>₹{eq_net:,.0f} Cr</div>"
             f"</div>"
             # Futures
             f"<div>"
-            f"<div style='color:#8ba39b;font-size:0.75rem;'>Futures</div>"
+            f"<div style='color:#cbd5e1;font-size:0.78rem;font-weight:600;'>Futures Contract OI</div>"
             f"<div style='font-size:1.8rem;font-weight:bold;color:{_stance_color(fut_stance)};'>{fut_stance}</div>"
-            f"<div style='color:{_stance_color(fut_stance)};font-size:0.8rem;'>{fut_net:,.0f} OI Δ</div>"
+            f"<div style='color:{_stance_color(fut_stance)};font-size:0.82rem;font-weight:600;'>{fut_net:,.0f} Contracts Δ</div>"
             f"</div>"
             # Options
             f"<div>"
-            f"<div style='color:#8ba39b;font-size:0.75rem;'>Options</div>"
-            f"<div style='font-size:1.8rem;font-weight:bold;color:{_stance_color(opt_stance)};'>{opt_stance}</div>"
-            f"<div style='color:#8ba39b;font-size:0.8rem;'>directional</div>"
+            f"<div style='color:#cbd5e1;font-size:0.78rem;font-weight:600;'>Options Positioning</div>"
+            f"<div style='font-size:1.8rem;font-weight:bold;color:{_stance_color(opt_display)};'>{opt_display}</div>"
+            f"<div style='color:#cbd5e1;font-size:0.78rem;'>{opt_subtext}</div>"
             f"</div>"
             f"</div>"
             # Prediction
             f"<div style='text-align:center;margin-top:1rem;padding-top:1rem;border-top:1px solid #253340;'>"
-            f"<div style='color:#8ba39b;font-size:0.75rem;'>PREDICTION FOR NEXT SESSION</div>"
-            f"<div style='font-size:1.5rem;font-weight:bold;color:{cls_color};'>{classification}</div>"
-            f"<div style='color:#8ba39b;font-size:0.7rem;'>{latest.get('date', '')}</div>"
+            f"<div style='color:#cbd5e1;font-size:0.78rem;font-weight:600;'>NEXT SESSION INSTITUTIONAL PREDICTION</div>"
+            f"<div style='font-size:1.6rem;font-weight:bold;color:{cls_color};margin-top:4px;'>{classification}</div>"
+            f"<div style='color:#8ba39b;font-size:0.75rem;margin-top:4px;'>{session_date_str}{weekend_tag}</div>"
             f"</div>"
             f"</div>",
             unsafe_allow_html=True,
