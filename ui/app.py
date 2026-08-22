@@ -12,6 +12,7 @@ Layout matches the TradeAI v4.0 design:
 - Watchlist table with sparklines
 """
 
+import os
 import sys
 import time as _time
 from datetime import datetime, time as dt_time
@@ -27,7 +28,23 @@ from streamlit_autorefresh import st_autorefresh
 
 load_dotenv()
 
+# Helper: Load setting from st.secrets (Streamlit Cloud) or os.getenv (.env)
+def get_secret(key: str, default: str = "") -> str:
+    try:
+        if hasattr(st, "secrets") and key in st.secrets:
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return os.getenv(key, default).strip()
 
+# Sync st.secrets into os.environ for backend modules
+try:
+    if hasattr(st, "secrets"):
+        for k, v in st.secrets.items():
+            if isinstance(v, (str, int, float)):
+                os.environ[str(k)] = str(v)
+except Exception:
+    pass
 
 # Configure root logger with persistent file output in logs/
 _log_dir = Path(__file__).parent.parent / "logs"
@@ -46,7 +63,7 @@ logging.basicConfig(
 # ---------------------------------------------------------------------------
 # Security & Authentication
 # ---------------------------------------------------------------------------
-APP_PASSWORD = os.getenv("APP_PASSWORD", "tradeai2026").strip()
+APP_PASSWORD = get_secret("APP_PASSWORD", "tradeai2026")
 
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
