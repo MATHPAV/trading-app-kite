@@ -158,8 +158,17 @@ def render_scanner():
             status_text.text(f"Step 1/3: Fetching data for {len(symbols)} stocks...")
             progress.progress(20)
 
-            kite = KiteHandler()
-            kite.warm_instrument_cache()
+            try:
+                kite = KiteHandler()
+                kite.warm_instrument_cache()
+            except Exception as e_auth:
+                st.error(
+                    f"🔑 **Zerodha Session Token Expired / Not Set**: {e_auth}\n\n"
+                    "👉 **How to Fix**: Please open **Tab 9 (🔑 Session)** in the top menu, click **Generate Login Link**, and paste your morning Zerodha request token!"
+                )
+                st.session_state["_scan_running"] = False
+                return
+
             to_date = date.today()
             from_date = to_date - timedelta(days=365)
 
@@ -233,10 +242,13 @@ def render_scanner():
                     cached_results = {}
                     if not is_test_mode:
                         for sym in stock_data_map.keys():
-                            if should_rescan(sym):
+                            rescan_flag, cached_info = should_rescan(sym)
+                            if rescan_flag:
                                 symbols_to_scan.append(sym)
+                            elif cached_info:
+                                cached_results[sym] = cached_info
                             else:
-                                cached_results[sym] = get_sonnet_watchlist().get(sym, {})
+                                symbols_to_scan.append(sym)
                     else:
                         symbols_to_scan = list(stock_data_map.keys())
 
