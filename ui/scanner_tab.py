@@ -158,25 +158,45 @@ def render_scanner():
             status_text.text(f"Step 1/3: Fetching data for {len(symbols)} stocks...")
             progress.progress(20)
 
+            kite = None
             try:
                 kite = KiteHandler()
                 kite.warm_instrument_cache()
-            except Exception as e_auth:
-                st.error(
-                    f"🔑 **Zerodha Session Token Expired / Not Set**: {e_auth}\n\n"
-                    "👉 **How to Fix**: Please open **Tab 9 (🔑 Session)** in the top menu, click **Generate Login Link**, and paste your morning Zerodha request token!"
-                )
-                st.session_state["_scan_running"] = False
-                return
+            except Exception:
+                st.caption("ℹ️ Zerodha token not active — using public data fetcher fallback...")
 
             to_date = date.today()
             from_date = to_date - timedelta(days=365)
 
             def fetch(sym):
+                # 1. Try Kite Connect first
+                if kite is not None:
+                    try:
+                        df_k = kite.get_historical(sym, from_date, to_date)
+                        if df_k is not None and len(df_k) >= 50:
+                            return sym, df_k
+                    except Exception:
+                        pass
+
+                # 2. Fallback to yfinance
                 try:
-                    return sym, kite.get_historical(sym, from_date, to_date)
+                    import yfinance as yf
+                    ticker_sym = sym if sym.endswith(".NS") else f"{sym}.NS"
+                    yf_df = yf.Ticker(ticker_sym).history(period="1y", interval="1d")
+                    if yf_df is not None and len(yf_df) >= 50:
+                        yf_df = yf_df.reset_index()
+                        cols = {str(c).lower(): str(c).lower() for c in yf_df.columns}
+                        yf_df.rename(columns=cols, inplace=True)
+                        if "date" not in yf_df.columns and "datetime" in yf_df.columns:
+                            yf_df.rename(columns={"datetime": "date"}, inplace=True)
+                        
+                        req_cols = ["date", "open", "high", "low", "close", "volume"]
+                        if all(c in yf_df.columns for c in req_cols):
+                            return sym, yf_df[req_cols].copy()
                 except Exception:
-                    return sym, None
+                    pass
+
+                return sym, None
 
             from concurrent.futures import as_completed
 
