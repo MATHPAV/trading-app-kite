@@ -20,10 +20,28 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import streamlit as st
+import logging
+from logging.handlers import RotatingFileHandler
 from dotenv import load_dotenv
 from streamlit_autorefresh import st_autorefresh
 
 load_dotenv()
+
+
+
+# Configure root logger with persistent file output in logs/
+_log_dir = Path(__file__).parent.parent / "logs"
+_log_dir.mkdir(exist_ok=True)
+_log_file = _log_dir / "app.log"
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        RotatingFileHandler(_log_file, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ],
+)
+
 
 # ---------------------------------------------------------------------------
 # Page config
@@ -43,87 +61,236 @@ st.set_page_config(
 st.markdown("""
 <style>
 /* ═══════════════════════════════════════════════════════════════
-   THEME: Slate Terminal — Dark utility palette for trading terminal
+   THEME: Glassmorphic Dark Slate Terminal
    Background: #0a0f14 | Surface: #111b24 | Text: #eaf7ef
-   Primary: #7ee081 | Secondary: #2fc9b8 | Accent: #ffb703
-   Positive: #7ee081 | Negative: #f87171 | Muted: #8ba39b
-   Border: #253340
+   Primary Accent: #7ee081 | Secondary: #2fc9b8 | Warning: #ffb703 | Alert: #f87171
+   Border: #253340 | Glass Blur: 12px
    ═══════════════════════════════════════════════════════════════ */
 
-/* Global */
-.stApp { background: #0a0f14; color: #eaf7ef; font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif; }
-[data-testid="stMainBlockContainer"] { padding: 0.5rem 1.5rem; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap');
 
-/* Force consistent font across all elements */
-.stApp h1, .stApp h2, .stApp h3, .stApp h4 {
-    font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif !important;
-    letter-spacing: -0.3px;
-    color: #eaf7ef;
+/* Global Reset & Base */
+.stApp {
+    background: #0a0f14;
+    color: #f8fafc;
+    font-family: 'Inter', -apple-system, sans-serif;
+}
+[data-testid="stMainBlockContainer"] {
+    padding: 0.5rem 1.5rem 2rem 1.5rem;
 }
 
-/* Top bar */
+/* ═══════════════════════════════════════════════════════════════
+   HIGH-CONTRAST TYPOGRAPHY & METRICS OVERRIDES
+   ═══════════════════════════════════════════════════════════════ */
+.stApp p, .stApp span, .stApp label, .stMarkdown p {
+    color: #f8fafc !important;
+}
+
+/* Built-in Streamlit Metrics High Contrast */
+[data-testid="stMetricValue"] {
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    font-size: 1.45rem !important;
+    letter-spacing: -0.3px !important;
+    text-shadow: 0 0 10px rgba(255, 255, 255, 0.2) !important;
+}
+[data-testid="stMetricLabel"] {
+    color: #cbd5e1 !important;
+    font-weight: 600 !important;
+    font-size: 0.85rem !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.5px !important;
+}
+[data-testid="stMetricDelta"] {
+    font-weight: 700 !important;
+}
+
+/* Captions and Secondary Muted Text */
+.stCaption, [data-testid="stCaptionContainer"], small, .version {
+    color: #cbd5e1 !important;
+    font-weight: 500 !important;
+}
+
+/* Glassmorphic Top Bar */
 .top-bar {
-    display: flex; align-items: center; gap: 1.5rem;
-    padding: 0.8rem 1.5rem; background: #111b24;
-    border-bottom: 1px solid #253340; margin: -0.5rem -1.5rem 1rem -1.5rem;
+    position: sticky;
+    top: 0;
+    z-index: 999;
+    display: flex;
+    align-items: center;
+    gap: 1.2rem;
+    padding: 0.8rem 1.5rem;
+    background: rgba(17, 27, 36, 0.85);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(37, 51, 64, 0.8);
+    margin: -0.5rem -1.5rem 1.2rem -1.5rem;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
 }
-.top-bar .logo { font-size: 1.4rem; font-weight: 700; color: #eaf7ef; letter-spacing: -0.5px; }
-.top-bar .logo span { color: #7ee081; }
-.top-bar .version { color: #8ba39b; font-size: 0.75rem; }
+.top-bar .logo {
+    font-family: 'Outfit', sans-serif;
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: #ffffff;
+    letter-spacing: -0.5px;
+}
+.top-bar .logo span {
+    color: #7ee081;
+    text-shadow: 0 0 10px rgba(126, 224, 129, 0.4);
+}
+.top-bar .version {
+    color: #cbd5e1;
+    font-size: 0.72rem;
+    font-weight: 500;
+}
 
-/* Chips */
-.chip { display: inline-block; padding: 0.35rem 0.9rem; border-radius: 4px; font-size: 0.8rem; font-weight: 600; }
-.chip-green { background: #112e1a; color: #7ee081; border: 1px solid #7ee081; }
-.chip-red { background: #2a1010; color: #f87171; border: 1px solid #f87171; }
-.chip-grey { background: #111b24; color: #eaf7ef; border: 1px solid #253340; }
+/* Pulsating Animation for Telemetry Badges */
+@keyframes pulse_glow {
+    0% { opacity: 0.7; transform: scale(1); }
+    50% { opacity: 1; transform: scale(1.05); filter: drop-shadow(0 0 6px rgba(126, 224, 129, 0.6)); }
+    100% { opacity: 0.7; transform: scale(1); }
+}
 
-/* TABS */
-[data-testid="stTabs"] [data-baseweb="tab-list"] { gap: 0; border-bottom: 2px solid #253340; background: #111b24; }
+.pulsating-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+    animation: pulse_glow 2s infinite ease-in-out;
+}
+.pulsating-green { background: #7ee081; box-shadow: 0 0 8px #7ee081; }
+.pulsating-yellow { background: #ffb703; box-shadow: 0 0 8px #ffb703; }
+.pulsating-blue { background: #2fc9b8; box-shadow: 0 0 8px #2fc9b8; }
+
+/* Chips & Badges */
+.chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.35rem 0.85rem;
+    border-radius: 6px;
+    font-size: 0.80rem;
+    font-weight: 600;
+    transition: all 0.2s ease-in-out;
+}
+.chip:hover {
+    transform: translateY(-1px);
+}
+.chip-green {
+    background: rgba(17, 46, 26, 0.85);
+    color: #7ee081;
+    border: 1px solid rgba(126, 224, 129, 0.4);
+    box-shadow: 0 2px 8px rgba(126, 224, 129, 0.15);
+}
+.chip-red {
+    background: rgba(42, 16, 16, 0.85);
+    color: #f87171;
+    border: 1px solid rgba(248, 113, 113, 0.4);
+    box-shadow: 0 2px 8px rgba(248, 113, 113, 0.15);
+}
+.chip-grey {
+    background: rgba(26, 42, 54, 0.85);
+    color: #ffffff;
+    border: 1px solid #253340;
+}
+.telemetry-pill {
+    background: rgba(17, 27, 36, 0.9);
+    border: 1px solid #253340;
+    padding: 0.35rem 0.85rem;
+    border-radius: 20px;
+    font-size: 0.76rem;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+}
+
+/* Tabs Styling */
+[data-testid="stTabs"] [data-baseweb="tab-list"] {
+    gap: 0;
+    border-bottom: 2px solid #253340;
+    background: #111b24;
+    border-radius: 6px 6px 0 0;
+}
 [data-testid="stTabs"] button[data-baseweb="tab"] {
-    color: #8ba39b !important; font-weight: 600 !important; font-size: 0.88rem !important;
-    padding: 0.75rem 1.3rem !important; border-bottom: 3px solid transparent !important;
-    background: transparent !important; transition: all 0.2s ease;
+    color: #cbd5e1 !important;
+    font-weight: 600 !important;
+    font-size: 0.88rem !important;
+    padding: 0.75rem 1.3rem !important;
+    border-bottom: 3px solid transparent !important;
+    background: transparent !important;
+    transition: all 0.25s ease-in-out;
 }
-[data-testid="stTabs"] button[data-baseweb="tab"]:hover { color: #eaf7ef !important; background: #1a2a36 !important; }
-[data-testid="stTabs"] button[aria-selected="true"] { color: #7ee081 !important; border-bottom: 3px solid #7ee081 !important; }
+[data-testid="stTabs"] button[data-baseweb="tab"]:hover {
+    color: #ffffff !important;
+    background: rgba(26, 42, 54, 0.6) !important;
+}
+[data-testid="stTabs"] button[aria-selected="true"] {
+    color: #7ee081 !important;
+    border-bottom: 3px solid #7ee081 !important;
+    background: rgba(17, 46, 26, 0.3) !important;
+    text-shadow: 0 0 8px rgba(126, 224, 129, 0.3);
+}
 
-/* File uploader */
-[data-testid="stFileUploader"] { border: 2px dashed #2fc9b8 !important; border-radius: 8px !important; padding: 1.2rem !important; background: #111b24 !important; }
-[data-testid="stFileUploader"] label { color: #eaf7ef !important; font-weight: 600 !important; }
-[data-testid="stFileUploader"] small { color: #8ba39b !important; }
-[data-testid="stFileUploader"] button { background: #2fc9b8 !important; color: #0a0f14 !important; font-weight: 700 !important; }
+/* Cards & Elevation */
+.glass-card {
+    background: #111b24;
+    border: 1px solid #253340;
+    border-radius: 8px;
+    padding: 16px;
+    margin-bottom: 14px;
+    transition: all 0.25s ease-in-out;
+}
+.glass-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    border-color: #384d61;
+}
 
 /* Buttons */
-.stButton > button[kind="primary"] { background: #7ee081 !important; color: #0a0f14 !important; font-weight: 700 !important; border: none !important; border-radius: 4px !important; }
-.stButton > button[kind="primary"]:hover { background: #6bd06e !important; }
-.stButton > button[kind="secondary"], .stButton > button:not([kind="primary"]) { background: #111b24 !important; color: #eaf7ef !important; border: 1px solid #253340 !important; font-weight: 600 !important; }
-.stButton > button:not([kind="primary"]):hover { background: #1a2a36 !important; border-color: #7ee081 !important; }
+.stButton > button[kind="primary"] {
+    background: linear-gradient(135deg, #7ee081 0%, #5acb5e 100%) !important;
+    color: #0a0f14 !important;
+    font-weight: 700 !important;
+    border: none !important;
+    border-radius: 6px !important;
+    box-shadow: 0 4px 12px rgba(126, 224, 129, 0.25) !important;
+    transition: all 0.2s ease-in-out !important;
+}
+.stButton > button[kind="primary"]:hover {
+    transform: translateY(-1px) !important;
+    box-shadow: 0 6px 16px rgba(126, 224, 129, 0.4) !important;
+}
+.stButton > button:not([kind="primary"]) {
+    background: #111b24 !important;
+    color: #ffffff !important;
+    border: 1px solid #253340 !important;
+    font-weight: 600 !important;
+    border-radius: 6px !important;
+    transition: all 0.2s ease-in-out !important;
+}
+.stButton > button:not([kind="primary"]):hover {
+    background: #1a2a36 !important;
+    border-color: #7ee081 !important;
+    color: #7ee081 !important;
+}
 
-/* Headers */
-h1 { color: #eaf7ef !important; font-weight: 700 !important; }
-h2 { color: #eaf7ef !important; font-weight: 700 !important; font-size: 1.3rem !important; }
-h3 { color: #eaf7ef !important; font-weight: 600 !important; font-size: 1.05rem !important; }
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: #0a0f14;
+}
+::-webkit-scrollbar-thumb {
+    background: #253340;
+    border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #384d61;
+}
 
-/* Metrics */
-[data-testid="stMetricValue"] { color: #eaf7ef !important; font-weight: 700 !important; }
-[data-testid="stMetricLabel"] { color: #8ba39b !important; }
-
-/* Alerts */
-.stAlert { background: #111b24 !important; border: 1px solid #253340 !important; border-radius: 6px !important; }
-
-/* Inputs */
-[data-testid="stSlider"] label, [data-testid="stSelectbox"] label,
-[data-testid="stTextInput"] label, [data-testid="stNumberInput"] label,
-[data-testid="stDateInput"] label, [data-testid="stTextArea"] label { color: #eaf7ef !important; }
-
-/* Expanders */
-[data-testid="stExpander"] { background: #111b24 !important; border: 1px solid #253340 !important; border-radius: 6px !important; }
-[data-testid="stExpander"] summary { color: #eaf7ef !important; font-weight: 600 !important; }
-
-/* Dividers */
-hr { border-color: #253340 !important; }
-
-/* Hide streamlit chrome */
+/* Hide Streamlit chrome */
 #MainMenu { visibility: hidden; }
 footer { visibility: hidden; }
 [data-testid="stToolbar"] { display: none; }
@@ -155,7 +322,7 @@ except Exception:
     pass
 
 kite_status = "connected" if kite_connected else "disconnected"
-kite_color = "#4ade80" if kite_connected else "#f87171"
+kite_color = "#7ee081" if kite_connected else "#f87171"
 
 # Fetch live market data for top bar
 nifty_chip = "NIFTY — loading"
@@ -164,43 +331,39 @@ nifty_price = ""
 banknifty_chip = "BANKNIFTY — loading"
 banknifty_chip_class = "chip-grey"
 vix_display = "VIX —"
-market_state = "MARKET CLOSED · closing prices" if not (dt_time(9, 15) <= datetime.now().time() <= dt_time(15, 30)) else "LIVE"
-market_state_color = "#888" if "CLOSED" in market_state else "#4caf50"
+market_state = "MARKET CLOSED" if not (dt_time(9, 15) <= datetime.now().time() <= dt_time(15, 30)) else "LIVE STREAM"
+market_state_color = "#8ba39b" if "CLOSED" in market_state else "#7ee081"
 
 try:
     if kite_connected:
         nifty_q = handler.get_quote("NIFTY 50")
-        nifty_change = ((nifty_q["ltp"] - nifty_q["close"]) / nifty_q["close"]) * 100 if nifty_q["close"] else 0
-        nifty_price = f"NIFTY {nifty_q['ltp']:,.2f} {nifty_change:+.2f}%"
-        nifty_chip_class = "chip-green" if nifty_change > 0.3 else "chip-red" if nifty_change < -0.3 else "chip-grey"
+        if nifty_q:
+            nifty_price = f"NIFTY {nifty_q.last_price:,.2f} ({nifty_q.change_pct:+.2f}%)"
+            nifty_chip_class = "chip-green" if nifty_q.change_pct >= 0 else "chip-red"
+        
+        bank_q = handler.get_quote("NIFTY BANK")
+        if bank_q:
+            banknifty_chip = f"BANKNIFTY {bank_q.last_price:,.2f} ({bank_q.change_pct:+.2f}%)"
+            banknifty_chip_class = "chip-green" if bank_q.change_pct >= 0 else "chip-red"
 
-        try:
-            bn_q = handler.get_quote("NIFTY BANK")
-            bn_change = ((bn_q["ltp"] - bn_q["close"]) / bn_q["close"]) * 100 if bn_q["close"] else 0
-            banknifty_chip = f"BANKNIFTY {bn_q['ltp']:,.0f} {bn_change:+.2f}%"
-            banknifty_chip_class = "chip-green" if bn_change > 0.3 else "chip-red" if bn_change < -0.3 else "chip-grey"
-        except Exception:
-            pass
-
-        try:
-            vix_q = handler.get_quote("INDIA VIX")
-            vix_display = f"VIX {vix_q['ltp']:.1f}"
-        except Exception:
-            pass
+        vix_q = handler.get_quote("INDIA VIX")
+        if vix_q:
+            vix_display = f"VIX {vix_q.last_price:.2f} ({vix_q.change_pct:+.2f}%)"
 except Exception:
     pass
 
-st.markdown(f"""
-<div class="top-bar">
-    <div><span class="logo">Trade<span>AI</span></span><br><span class="version">v4.0</span></div>
-    <span class="chip {nifty_chip_class}">{nifty_price if nifty_price else nifty_chip}</span>
-    <span class="chip {banknifty_chip_class}">{banknifty_chip}</span>
-    <span class="chip chip-grey">{vix_display}</span>
-    <span style="color:{market_state_color};font-size:0.75rem;margin-left:0.5rem;">{market_state}</span>
-    <span style="color:#888;font-size:0.75rem;">{datetime.now().strftime('%H:%M')}</span>
-    <span style="margin-left:auto; color:{kite_color};">Kite</span>
+top_bar_html = f"""<div class="top-bar">
+<div><span class="logo">Trade<span>AI</span></span> <span class="version">v4.0</span></div>
+<span class="chip {nifty_chip_class}">{nifty_price if nifty_price else nifty_chip}</span>
+<span class="chip {banknifty_chip_class}">{banknifty_chip}</span>
+<span class="chip chip-grey">{vix_display}</span>
+<span style="color:{market_state_color};font-size:0.75rem;font-weight:600;margin-left:0.2rem;">{market_state}</span>
+<div style="margin-left:auto; display:flex; gap:0.6rem; align-items:center;">
+<span class="telemetry-pill"><span class="pulsating-dot pulsating-green"></span> Kite Stream: <b>{kite_status.upper()}</b></span>
+<span class="telemetry-pill"><span class="pulsating-dot pulsating-yellow"></span> <b>6 Risk Gates Active</b></span>
 </div>
-""", unsafe_allow_html=True)
+</div>"""
+st.markdown(top_bar_html, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Tabs

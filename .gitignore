@@ -6,8 +6,10 @@ venv/
 *.db
 *.csv
 daily_scans/
-
-# Knowledge base — generated files, never commit
+logs/
+*.mp4
+scratch/
+knowledge/.chromadb/
 knowledge/source/*.docx
 knowledge/.rag_index.json
 knowledge/converted/

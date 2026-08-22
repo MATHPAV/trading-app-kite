@@ -12,7 +12,8 @@ def test_check_kite_token_health_valid(monkeypatch):
     mock_handler = MagicMock()
     mock_handler.is_authenticated.return_value = True
 
-    with patch("data.kite_handler.KiteHandler", return_value=mock_handler):
+    with patch("data.kite_handler.KiteHandler", return_value=mock_handler), \
+         patch("review.daily_post_market.send_message"):
         res = check_kite_token_health()
         assert res is True
 
@@ -47,7 +48,8 @@ def test_run_daily_post_market_review(monkeypatch):
     mock_handler.get_historical.return_value = None
 
     with patch("review.daily_post_market.get_open_trades", return_value=fake_open_trades), \
-         patch("data.kite_handler.KiteHandler", return_value=mock_handler):
+         patch("data.kite_handler.KiteHandler", return_value=mock_handler), \
+         patch("review.daily_post_market.send_message"):
         reviews = run_daily_post_market_review("2026-08-16")
         assert len(reviews) == 1
         assert reviews[0]["target_status"] == "🎯 T1 Met — Hold for T2"
@@ -69,6 +71,7 @@ def test_run_weekly_opportunity_analysis(monkeypatch):
 
         with patch("journal.journal_db.get_open_trades", return_value=[]), \
              patch("journal.journal_db.get_closed_trades", return_value=[]):
-            res = run_weekly_opportunity_analysis("2026-08-16")
-            assert "opportunity_loss" in res
-            assert "loss_avoided" in res
+            res = run_weekly_opportunity_analysis("2026-08-16", notify_telegram=False)
+            assert "metric_1_filter_precision" in res
+            assert "metric_2_selection_delta" in res
+            assert "metric_3_execution_delta" in res

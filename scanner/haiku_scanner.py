@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 # Phase 1 model: Groq (free/cheap) replaces Anthropic Haiku
 # Falls back to Anthropic Haiku if GROQ_API_KEY not set
-GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 HAIKU_MODEL: str = config.HAIKU_MODEL  # Fallback
 PARALLEL_WORKERS: int = config.PARALLEL_WORKERS
 
@@ -229,6 +229,7 @@ def scan_single(
     cache_read = 0
     cache_write = 0
     model_used = ""
+    raw_text = None
 
     if _is_groq_available():
         # ─── GROQ PATH (primary — free/cheap) ───
@@ -243,7 +244,7 @@ def scan_single(
                     {"role": "user", "content": user_content},
                 ],
                 temperature=0,
-                max_tokens=500,
+                max_tokens=2000,
             )
 
             raw_text = response.choices[0].message.content
@@ -259,39 +260,48 @@ def scan_single(
             # Fall through to Anthropic path below
             raw_text = None
 
-        if raw_text is None:
-            # Groq failed — use Anthropic fallback
-            _USE_GROQ_FALLBACK = True
-        else:
-            _USE_GROQ_FALLBACK = False
-    else:
-        _USE_GROQ_FALLBACK = True
-        raw_text = None
-
+    # ─── ANTHROPIC PATH (fallback or when provider=anthropic) ───
     if raw_text is None:
-        # ─── ANTHROPIC PATH (fallback) ───
-        response = client.messages.create(
-            model=HAIKU_MODEL,
-            max_tokens=500,
-            temperature=0,
-            system=system_text,
-            messages=[{"role": "user", "content": user_content}],
-        )
+        try:
+            from anthropic import Anthropic
+            anthropic_client = Anthropic()
 
-        raw_text = response.content[0].text
-        model_used = HAIKU_MODEL
+            response = anthropic_client.messages.create(
+                model=HAIKU_MODEL,
+                max_tokens=2000,
+                system=system_text,
+                messages=[{"role": "user", "content": user_content}],
+            )
 
-        usage = response.usage
-        input_tokens = getattr(usage, "input_tokens", 0)
-        output_tokens = getattr(usage, "output_tokens", 0)
-        cache_read = getattr(usage, "cache_read_input_tokens", 0)
-        cache_write = getattr(usage, "cache_creation_input_tokens", 0)
+            raw_text = response.content[0].text
+            model_used = HAIKU_MODEL
+
+            # Token usage
+            usage = getattr(response, "usage", None)
+            if usage:
+                input_tokens = getattr(usage, "input_tokens", 0)
+                output_tokens = getattr(usage, "output_tokens", 0)
+                cache_read = getattr(usage, "cache_read_input_tokens", 0)
+                cache_write = getattr(usage, "cache_creation_input_tokens", 0)
+
+        except Exception as anthropic_exc:
+            logger.warning("%s: All LLM providers failed (%s)", symbol, anthropic_exc)
+            cs = stock_data.get("_code_score", {})
+            cs_score = cs.get("total_score", 0)
+            cs_verdict = cs.get("verdict", "SONNET_REVIEW" if cs_score >= 5 else "SKIP")
+            return {
+                "symbol": symbol,
+                "score": cs_score,
+                "final_score": cs_score,
+                "verdict": cs_verdict,
+                "error": f"LLM calls failed: {anthropic_exc}",
+            }, 0.0
 
     # Parse response
     cleaned = _strip_json_fences(raw_text)
 
     try:
-        result = json.loads(cleaned)
+        result = json.loads(cleaned, strict=False)
     except json.JSONDecodeError as exc:
         # Retry: extract JSON more aggressively
         retry_success = False
@@ -299,20 +309,24 @@ def scan_single(
         last_brace = raw_text.rfind("}")
         if first_brace != -1 and last_brace > first_brace:
             try:
-                result = json.loads(raw_text[first_brace:last_brace + 1])
+                result = json.loads(raw_text[first_brace:last_brace + 1], strict=False)
                 retry_success = True
                 logger.info("%s: JSON retry succeeded", symbol)
             except json.JSONDecodeError:
                 pass
 
         if not retry_success:
-            logger.warning("%s: JSON parse failed: %s | Raw: %s", symbol, exc, raw_text[:200])
+            cs = stock_data.get("_code_score", {})
+            cs_score = cs.get("total_score", 0)
+            cs_verdict = cs.get("verdict", "SONNET_REVIEW" if cs_score >= 5 else "SKIP")
+            logger.warning("%s: JSON parse failed: %s | Preserved Code Scorer (%s, %s)", symbol, exc, cs_score, cs_verdict)
             result = {
                 "symbol": symbol,
-                "score": 0,
-                "verdict": "SKIP",
+                "score": cs_score,
+                "final_score": cs_score,
+                "verdict": cs_verdict,
                 "error": f"JSON parse failed: {exc}",
-                "raw_response": raw_text[:300],
+                "raw_response": raw_text[:300] if raw_text else "",
             }
 
     # Normalise verdict and score

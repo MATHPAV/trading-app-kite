@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_date TEXT NOT NULL,
     entry_price REAL NOT NULL,
     sl REAL NOT NULL,
+    sl_initial REAL,
+    sl_current REAL,
+    sl_backstop REAL,
+    data_quality TEXT DEFAULT 'CLEAN',
     t1 REAL NOT NULL,
     t2 REAL,
     quantity INTEGER NOT NULL,
@@ -45,16 +49,52 @@ CREATE TABLE IF NOT EXISTS trades (
 )
 """
 
+_CREATE_SL_UPDATES_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS sl_updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_id INTEGER NOT NULL,
+    update_ts TIMESTAMP DEFAULT (datetime('now')),
+    old_sl REAL NOT NULL,
+    new_sl REAL NOT NULL,
+    reason TEXT NOT NULL,
+    source TEXT NOT NULL,
+    FOREIGN KEY (trade_id) REFERENCES trades(id)
+);
+"""
 
 _CREATE_FILTER_REJECTIONS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS filter_rejections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_run_id TEXT NOT NULL,
     scan_date TEXT NOT NULL,
     symbol TEXT NOT NULL,
     rule TEXT NOT NULL,
     trigger_value REAL,
     threshold REAL,
-    created_at TEXT DEFAULT (datetime('now'))
+    stage TEXT DEFAULT 'PRE_LLM_GATE',
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(scan_run_id, symbol, rule)
+);
+"""
+
+
+_CREATE_KB_PROPOSALS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS kb_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    proposal_hash TEXT NOT NULL UNIQUE,
+    target_section TEXT NOT NULL,
+    dimension TEXT NOT NULL,
+    weighted_n REAL NOT NULL,
+    raw_t1_count INTEGER NOT NULL,
+    persistence_weeks INTEGER NOT NULL,
+    regimes TEXT NOT NULL,
+    contamination_pct REAL NOT NULL,
+    effect_pts REAL NOT NULL,
+    classification TEXT NOT NULL,
+    proposal_text TEXT NOT NULL,
+    status TEXT DEFAULT 'PENDING',
+    action_ts TEXT
 );
 """
 
@@ -64,15 +104,111 @@ def _get_db_path() -> Path:
     return _DB_PATH
 
 
+def _migrate_db(conn: sqlite3.Connection) -> None:
+    """Ensure all required columns and constraints exist in DB."""
+    cur = conn.cursor()
+
+    # 1. Migrate trades table columns
+    trade_cols = [c[1] for c in cur.execute("PRAGMA table_info(trades)").fetchall()]
+    migration_needed = False
+    
+    if "sl_initial" not in trade_cols:
+        cur.execute("ALTER TABLE trades ADD COLUMN sl_initial REAL")
+        migration_needed = True
+    if "sl_current" not in trade_cols:
+        cur.execute("ALTER TABLE trades ADD COLUMN sl_current REAL")
+        migration_needed = True
+    if "sl_backstop" not in trade_cols:
+        cur.execute("ALTER TABLE trades ADD COLUMN sl_backstop REAL")
+        migration_needed = True
+    if "data_quality" not in trade_cols:
+        cur.execute("ALTER TABLE trades ADD COLUMN data_quality TEXT DEFAULT 'CLEAN'")
+        migration_needed = True
+    if "force_time_stop" not in trade_cols:
+        cur.execute("ALTER TABLE trades ADD COLUMN force_time_stop TEXT")
+        migration_needed = True
+    if "sl_gtt_actual" not in trade_cols:
+        cur.execute("ALTER TABLE trades ADD COLUMN sl_gtt_actual REAL")
+        migration_needed = True
+    if "sl_gtt_synced_at" not in trade_cols:
+        cur.execute("ALTER TABLE trades ADD COLUMN sl_gtt_synced_at TEXT")
+        migration_needed = True
+
+    # Backfill default values only if migration was performed or safely try
+    if migration_needed:
+        try:
+            cur.execute("UPDATE trades SET sl_current = sl WHERE sl_current IS NULL")
+            cur.execute("UPDATE trades SET sl_gtt_actual = sl_current WHERE sl_gtt_actual IS NULL")
+            cur.execute("""
+                UPDATE trades
+                SET sl_initial = sl,
+                    sl_backstop = entry_price - 1.5 * (entry_price - sl),
+                    data_quality = 'CLEAN'
+                WHERE sl_initial IS NULL AND (sl != entry_price OR entry_price IS NULL)
+            """)
+            cur.execute("""
+                UPDATE trades
+                SET sl_initial = NULL,
+                    data_quality = 'DEGRADED'
+                WHERE sl = entry_price AND status = 'closed'
+            """)
+            cur.execute("UPDATE trades SET data_quality = 'CLEAN' WHERE data_quality IS NULL")
+        except sqlite3.OperationalError:
+            pass
+
+    # 2. Migrate filter_rejections table
+    rej_cols = [c[1] for c in cur.execute("PRAGMA table_info(filter_rejections)").fetchall()]
+    if rej_cols and "scan_run_id" not in rej_cols:
+        cur.execute("ALTER TABLE filter_rejections ADD COLUMN scan_run_id TEXT DEFAULT 'LEGACY'")
+    if rej_cols and "stage" not in rej_cols:
+        cur.execute("ALTER TABLE filter_rejections ADD COLUMN stage TEXT DEFAULT 'PRE_LLM_GATE'")
+
+    # Ensure scan_run_id is populated for legacy rows
+    cur.execute("UPDATE filter_rejections SET scan_run_id = scan_date || 'T00:00' WHERE scan_run_id IS NULL OR scan_run_id = 'LEGACY'")
+    cur.execute("""
+        DELETE FROM filter_rejections
+        WHERE rowid NOT IN (
+            SELECT MAX(rowid)
+            FROM filter_rejections
+            GROUP BY scan_run_id, symbol, rule
+        )
+    """)
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_filter_rejections_run_sym_rule ON filter_rejections(scan_run_id, symbol, rule)")
+
+    # 3. Migrate position_reviews table (if exists)
+    try:
+        rev_cols = [c[1] for c in cur.execute("PRAGMA table_info(position_reviews)").fetchall()]
+        if rev_cols:
+            if "conviction" not in rev_cols:
+                cur.execute("ALTER TABLE position_reviews ADD COLUMN conviction INTEGER")
+            if "thesis_status" not in rev_cols:
+                cur.execute("ALTER TABLE position_reviews ADD COLUMN thesis_status TEXT")
+            if "revised_sl_current" not in rev_cols:
+                cur.execute("ALTER TABLE position_reviews ADD COLUMN revised_sl_current REAL")
+            if "risk_flags" not in rev_cols:
+                cur.execute("ALTER TABLE position_reviews ADD COLUMN risk_flags TEXT")
+            if "payload_hash" not in rev_cols:
+                cur.execute("ALTER TABLE position_reviews ADD COLUMN payload_hash TEXT")
+            if "model_id" not in rev_cols:
+                cur.execute("ALTER TABLE position_reviews ADD COLUMN model_id TEXT")
+    except Exception:
+        pass
+
+    conn.commit()
+
+
 def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     """Get a connection to the SQLite database."""
     path = db_path or _get_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = sqlite3.connect(str(path), timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute(_CREATE_TABLE_SQL)
+    conn.execute(_CREATE_SL_UPDATES_TABLE_SQL)
     conn.execute(_CREATE_FILTER_REJECTIONS_TABLE_SQL)
+    conn.execute(_CREATE_KB_PROPOSALS_TABLE_SQL)
     conn.commit()
+    _migrate_db(conn)
     return conn
 
 
@@ -103,11 +239,11 @@ def _get_conn() -> sqlite3.Connection:
 
 def log_trade(trade: dict[str, Any]) -> int:
     """
-    Insert a new trade into the journal.
+    Insert a new trade into the journal with 3-stop storage architecture.
 
     Required fields: symbol, entry_date, entry_price, sl, t1, quantity
     Optional: t2, pattern, sector, market_condition, timeframe,
-              haiku_score, sonnet_score, notes
+              haiku_score, sonnet_score, notes, sl_initial, sl_current, sl_backstop, data_quality
 
     Returns:
         The inserted trade ID.
@@ -119,21 +255,32 @@ def log_trade(trade: dict[str, Any]) -> int:
     if missing:
         raise ValueError(f"Missing required fields: {missing}")
 
+    entry_price = float(trade["entry_price"])
+    sl = float(trade["sl"])
+    sl_initial = float(trade.get("sl_initial", sl))
+    sl_current = float(trade.get("sl_current", sl))
+    sl_backstop = float(trade.get("sl_backstop", entry_price - 1.5 * (entry_price - sl_initial)))
+    data_quality = str(trade.get("data_quality", "CLEAN"))
+
     conn = _get_conn()
     try:
         cursor = conn.execute(
             """
             INSERT INTO trades (
-                symbol, entry_date, entry_price, sl, t1, t2, quantity,
-                pattern, sector, market_condition, timeframe,
+                symbol, entry_date, entry_price, sl, sl_initial, sl_current, sl_backstop, data_quality,
+                t1, t2, quantity, pattern, sector, market_condition, timeframe,
                 haiku_score, sonnet_score, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 trade["symbol"],
                 trade["entry_date"],
-                trade["entry_price"],
-                trade["sl"],
+                entry_price,
+                sl,
+                sl_initial,
+                sl_current,
+                sl_backstop,
+                data_quality,
                 trade["t1"],
                 trade.get("t2"),
                 trade["quantity"],
@@ -148,7 +295,7 @@ def log_trade(trade: dict[str, Any]) -> int:
         )
         conn.commit()
         trade_id = cursor.lastrowid
-        logger.info("Trade logged: id=%d symbol=%s", trade_id, trade["symbol"])
+        logger.info("Trade logged: id=%d symbol=%s (SL Initial=%.2f, Backstop=%.2f)", trade_id, trade["symbol"], sl_initial, sl_backstop)
         return trade_id
     finally:
         conn.close()
@@ -483,27 +630,84 @@ def delete_trade(trade_id: int) -> bool:
         conn.close()
 
 
+def update_trade_sl(
+    trade_id: int,
+    new_sl: float,
+    reason: str,
+    source: str = "MANUAL",
+) -> bool:
+    """
+    Update the active stop-loss (sl_current & sl) and log trail audit history.
+    """
+    conn = _get_conn()
+    try:
+        trade = conn.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
+        if not trade:
+            return False
+        old_sl = float(trade["sl_current"] if trade["sl_current"] is not None else trade["sl"])
+        conn.execute(
+            "UPDATE trades SET sl = ?, sl_current = ? WHERE id = ?",
+            (new_sl, new_sl, trade_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO sl_updates (trade_id, old_sl, new_sl, reason, source)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (trade_id, old_sl, new_sl, reason, source),
+        )
+        conn.commit()
+        logger.info("Trade %d SL updated: %.2f -> %.2f (%s)", trade_id, old_sl, new_sl, reason)
+        return True
+    finally:
+        conn.close()
+
+
+def get_sl_updates(trade_id: Optional[int] = None) -> list[dict[str, Any]]:
+    """Return SL trail history for a trade (or all trades)."""
+    conn = _get_conn()
+    try:
+        if trade_id:
+            rows = conn.execute(
+                "SELECT * FROM sl_updates WHERE trade_id = ? ORDER BY id ASC",
+                (trade_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM sl_updates ORDER BY id DESC").fetchall()
+        return [_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
 def log_filter_rejection(
     scan_date: str,
     symbol: str,
     rule: str,
     trigger_value: Optional[float] = None,
     threshold: Optional[float] = None,
+    scan_run_id: Optional[str] = None,
+    stage: str = "PRE_LLM_GATE",
 ) -> int:
     """
-    Log a pre-AI filter rejection (EARNINGS_PROXIMITY, DEPTH_BAND, EXPECTANCY, CONCURRENCY).
+    Log a pre-AI or Sonnet filter rejection with scan_run_id tracking.
 
     Returns:
         Inserted rejection ID.
     """
+    run_id = scan_run_id or f"{scan_date}T00:00"
     conn = _get_conn()
     try:
         cursor = conn.execute(
             """
-            INSERT INTO filter_rejections (scan_date, symbol, rule, trigger_value, threshold)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO filter_rejections (scan_run_id, scan_date, symbol, rule, trigger_value, threshold, stage)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(scan_run_id, symbol, rule) DO UPDATE SET
+                trigger_value = excluded.trigger_value,
+                threshold = excluded.threshold,
+                stage = excluded.stage,
+                created_at = datetime('now')
             """,
-            (scan_date, symbol, rule, trigger_value, threshold),
+            (run_id, scan_date, symbol, rule, trigger_value, threshold, stage),
         )
         conn.commit()
         return cursor.lastrowid
@@ -511,13 +715,18 @@ def log_filter_rejection(
         conn.close()
 
 
-def get_filter_rejections(scan_date: Optional[str] = None) -> list[dict[str, Any]]:
+def get_filter_rejections(scan_date: Optional[str] = None, scan_run_id: Optional[str] = None) -> list[dict[str, Any]]:
     """
-    Return logged filter rejections (optionally filtered by scan_date).
+    Return logged filter rejections (optionally filtered by scan_date or scan_run_id).
     """
     conn = _get_conn()
     try:
-        if scan_date:
+        if scan_run_id:
+            rows = conn.execute(
+                "SELECT * FROM filter_rejections WHERE scan_run_id = ? ORDER BY id DESC",
+                (scan_run_id,),
+            ).fetchall()
+        elif scan_date:
             rows = conn.execute(
                 "SELECT * FROM filter_rejections WHERE scan_date = ? ORDER BY id DESC",
                 (scan_date,),
@@ -630,4 +839,146 @@ def get_roi_metrics(target_date: Optional[date] = None) -> dict[str, Any]:
         "total_trades_count": len(closed),
         "monthly_breakdown": monthly_breakdown,
     }
+
+
+def sync_trade_gtt_actual(trade_id: int, gtt_price: float) -> bool:
+    """Update confirmed resting GTT trigger level in Kite."""
+    conn = _get_conn()
+    try:
+        cursor = conn.execute(
+            """
+            UPDATE trades
+            SET sl_gtt_actual = ?, sl_gtt_synced_at = datetime('now')
+            WHERE id = ?
+            """,
+            (gtt_price, trade_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def create_kb_proposal(proposal: dict[str, Any]) -> tuple[bool, int, str]:
+    """
+    Create or update a KB rule proposal with rejection memory.
+    Returns: (is_new_or_updated: bool, proposal_id: int, status: str)
+    """
+    conn = _get_conn()
+    try:
+        p_hash = proposal["proposal_hash"]
+        existing = conn.execute("SELECT * FROM kb_proposals WHERE proposal_hash = ?", (p_hash,)).fetchone()
+        if existing:
+            # Check rejection memory: if REJECTED, only resurrect if weighted_n grew by >= 25%
+            if existing["status"] == "REJECTED":
+                prev_n = float(existing["weighted_n"] or 0)
+                curr_n = float(proposal["weighted_n"] or 0)
+                if prev_n > 0 and (curr_n - prev_n) / prev_n < 0.25:
+                    logger.info("KB proposal %s suppressed by rejection memory (n=%.1f vs prev=%.1f)", p_hash, curr_n, prev_n)
+                    return False, existing["id"], "SUPPRESSED"
+            
+            # Update existing proposal
+            conn.execute(
+                """
+                UPDATE kb_proposals SET
+                    weighted_n = ?,
+                    raw_t1_count = ?,
+                    persistence_weeks = ?,
+                    regimes = ?,
+                    contamination_pct = ?,
+                    effect_pts = ?,
+                    classification = ?,
+                    proposal_text = ?,
+                    action_ts = datetime('now')
+                WHERE id = ?
+                """,
+                (
+                    proposal["weighted_n"],
+                    proposal["raw_t1_count"],
+                    proposal["persistence_weeks"],
+                    proposal["regimes"],
+                    proposal["contamination_pct"],
+                    proposal["effect_pts"],
+                    proposal["classification"],
+                    proposal["proposal_text"],
+                    existing["id"],
+                ),
+            )
+            conn.commit()
+            return True, existing["id"], existing["status"]
+        else:
+            cursor = conn.execute(
+                """
+                INSERT INTO kb_proposals (
+                    proposal_hash, target_section, dimension, weighted_n, raw_t1_count,
+                    persistence_weeks, regimes, contamination_pct, effect_pts,
+                    classification, proposal_text, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+                """,
+                (
+                    p_hash,
+                    proposal["target_section"],
+                    proposal["dimension"],
+                    proposal["weighted_n"],
+                    proposal["raw_t1_count"],
+                    proposal["persistence_weeks"],
+                    proposal["regimes"],
+                    proposal["contamination_pct"],
+                    proposal["effect_pts"],
+                    proposal["classification"],
+                    proposal["proposal_text"],
+                ),
+            )
+            conn.commit()
+            return True, cursor.lastrowid, "PENDING"
+    finally:
+        conn.close()
+
+
+def get_active_kb_proposals(status: Optional[str] = "PENDING") -> list[dict[str, Any]]:
+    """Return KB proposals (filtered by status or all)."""
+    conn = _get_conn()
+    try:
+        if status:
+            rows = conn.execute(
+                "SELECT * FROM kb_proposals WHERE status = ? ORDER BY id DESC",
+                (status,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM kb_proposals ORDER BY id DESC").fetchall()
+        return [_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def update_kb_proposal_status(proposal_id: int, new_status: str) -> bool:
+    """Update status of a KB proposal ('APPROVED', 'REJECTED', 'DEFERRED')."""
+    conn = _get_conn()
+    try:
+        cursor = conn.execute(
+            "UPDATE kb_proposals SET status = ?, action_ts = datetime('now') WHERE id = ?",
+            (new_status, proposal_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def get_trade_audit_records(audit_type: Optional[str] = None) -> list[dict[str, Any]]:
+    """Return trade audit records (missed winners or divergent trades)."""
+    conn = _get_conn()
+    try:
+        if audit_type:
+            rows = conn.execute(
+                "SELECT * FROM trade_audit_records WHERE audit_type = ? ORDER BY id DESC LIMIT 50",
+                (audit_type,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM trade_audit_records ORDER BY id DESC LIMIT 50").fetchall()
+        return [_row_to_dict(r) for r in rows]
+    except Exception:
+        return []
+    finally:
+        conn.close()
 

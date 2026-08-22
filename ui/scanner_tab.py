@@ -62,7 +62,17 @@ def render_scanner():
 
         except Exception as exc:
             st.error(f"Error reading CSV: {exc}")
-            return
+    DEFAULT_UNIVERSE = [
+        "RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK", "BHARTIARTL", "SBIN", "LT",
+        "TATAMOTORS", "BAJFINANCE", "TITAN", "MARUTI", "SUNPHARMA", "KOTAKBANK",
+        "ADANIENT", "ITC", "NTPC", "POWERGRID", "M&M", "AXISBANK", "ULTRACEMCO",
+        "TATASTEEL", "JSWSTEEL", "HINDALCO", "COALINDIA"
+    ]
+
+    if not st.session_state.get("uploaded_symbols"):
+        if st.button("📋 Or Load Default Liquid Universe (25 Stocks)", key="btn_load_default_universe"):
+            st.session_state.uploaded_symbols = DEFAULT_UNIVERSE
+            st.rerun()
 
     st.divider()
 
@@ -84,8 +94,9 @@ def render_scanner():
         )
 
     with col2:
-        stock_count = len(st.session_state.get("uploaded_symbols", []))
-        st.markdown(f"**Selected:** {stock_count} stocks")
+        current_symbols = st.session_state.get("uploaded_symbols", DEFAULT_UNIVERSE)
+        stock_count = len(current_symbols)
+        st.markdown(f"**Selected:** {stock_count} stocks" + (" _(Default Universe)_" if not st.session_state.get("uploaded_symbols") else " _(Uploaded CSV)_"))
 
     with col3:
         est_cost = stock_count * 0.002 if stock_count else 0
@@ -106,18 +117,13 @@ def render_scanner():
         run_test = st.button("🧪 Test Mode (5 stocks)", type="secondary")
 
     with col3:
-        st.caption("Pipeline: Fetch OHLCV → Code Scorer → Primary Scanner (Groq) → Detailed Scanner (Sonnet)")
+        st.caption("Pipeline: Fetch OHLCV → Code Scorer → Primary Technical Scanner → Detailed AI Scanner")
 
     # Stop button (visible during scan via session state)
     if st.session_state.get("_scan_running", False):
         if st.button("⏹️ Stop Scan", type="secondary"):
             st.session_state["_scan_stopped"] = True
             st.warning("Scan stop requested — finishing current stock...")
-
-    # Validate
-    if (run_full or run_test) and not st.session_state.get("uploaded_symbols"):
-        st.error("Please upload a CSV file first.")
-        return
 
     # -----------------------------------------------------------------
     # Execute Scan
@@ -126,12 +132,17 @@ def render_scanner():
     if run_full or run_test:
         is_test_mode = run_test
         symbols = st.session_state.get("uploaded_symbols", [])
+        if not symbols:
+            symbols = DEFAULT_UNIVERSE
+            st.session_state.uploaded_symbols = symbols
+
         if is_test_mode:
             symbols = symbols[:5]
 
         # Reset stop flag
         st.session_state["_scan_running"] = True
         st.session_state["_scan_stopped"] = False
+
 
         st.info(f"Scanning {len(symbols)} stocks..." + (" (TEST MODE — results not saved to history)" if is_test_mode else ""))
         progress = st.progress(0)
@@ -158,14 +169,34 @@ def render_scanner():
                 except Exception:
                     return sym, None
 
-            with ThreadPoolExecutor(max_workers=3) as executor:
-                results = list(executor.map(lambda s: fetch(s), symbols))
+            from concurrent.futures import as_completed
+
+            with ThreadPoolExecutor(max_workers=10) as executor:
+                futures = {executor.submit(fetch, sym): sym for sym in symbols}
+                results = []
+                done_count = 0
+                total_s = len(symbols)
+                for future in as_completed(futures):
+                    res = future.result()
+                    results.append(res)
+                    done_count += 1
+                    if done_count % 5 == 0 or done_count == total_s:
+                        pct = int((done_count / total_s) * 45)
+                        progress.progress(min(45, max(5, pct)))
+                        status_text.text(f"Step 1/3: Fetching historical data ({done_count}/{total_s} stocks)...")
 
             stock_data_map = {s: df for s, df in results if df is not None and len(df) >= 50}
             valid_count = len(stock_data_map)
 
-            status_text.text(f"Step 1/3: Got data for {valid_count}/{len(symbols)} stocks")
-            progress.progress(50)
+            if valid_count == 0:
+                st.error("❌ Failed to fetch OHLCV candle data for any of the selected stocks. Please check that your Kite access token in .env is active today.")
+                st.session_state["_scan_running"] = False
+                return
+
+            status_text.text(f"Step 1/3: Loaded data for {valid_count}/{len(symbols)} stocks ✅")
+            progress.progress(45)
+
+
 
             st.session_state.shortlist = stock_data_map
 
@@ -185,35 +216,36 @@ def render_scanner():
             if has_llm_key:
                 try:
                     import anthropic
+                    import importlib
+                    import scanner.sonnet_scanner
+                    importlib.reload(scanner.sonnet_scanner)
                     from scanner.groq_scanner import scan_all as groq_scan_all
                     from scanner.sonnet_scanner import deep_dive_all
                     from scanner.rag_retriever import RAGRetriever
                     from scanner.scan_history import should_rescan, log_scan_result, get_sonnet_watchlist
                     from news import get_all_news
 
-                    client = anthropic.Anthropic(api_key=anthropic_key) if anthropic_key else None
+                    client = anthropic.Anthropic(api_key=anthropic_key, timeout=30.0) if anthropic_key else None
 
                     # ─── DEDUP: Check scan history (7-day cache) ───
                     # Skip dedup in test mode — always scan fresh
                     symbols_to_scan = []
                     cached_results = {}
-
-                    if is_test_mode:
-                        symbols_to_scan = list(stock_data_map.keys())
-                    else:
+                    if not is_test_mode:
                         for sym in stock_data_map.keys():
-                            needs_scan, cached = should_rescan(sym)
-                            if needs_scan:
+                            if should_rescan(sym):
                                 symbols_to_scan.append(sym)
                             else:
-                                cached_results[sym] = cached
+                                cached_results[sym] = get_sonnet_watchlist().get(sym, {})
+                    else:
+                        symbols_to_scan = list(stock_data_map.keys())
 
-                        if cached_results:
-                            st.info(
-                                f"📦 **{len(cached_results)}** stocks from cache "
-                                f"(TAKE TRADE/WAIT within 7 days) | "
-                                f"🔍 **{len(symbols_to_scan)}** new/SKIP stocks to scan"
-                            )
+                    if cached_results:
+                        st.caption(f"♻️ Reusing {len(cached_results)} cached results (active in Sonnet watchlist)")
+
+                    status_text.text(f"Step 2/3: Calculating indicators & scoring {len(symbols_to_scan)} stocks...")
+                    progress.progress(55)
+
 
                     # Only build indicators for stocks that need scanning
                     from indicators import ema, rsi, macd, bollinger, obv
@@ -361,6 +393,36 @@ def render_scanner():
                     except Exception:
                         market_context = "Nifty — market data unavailable"
 
+                    # ─── CODE SCORER (deterministic, before Haiku/Groq) ───
+                    from scanner.code_scorer import score_stock, compute_momentum_score, compute_accumulation_score
+                    code_scores = {}
+                    for sym in symbols_to_scan:
+                        if sym not in indicator_data:
+                            continue
+                        sym_df = stock_data_map.get(sym)
+                        cs = score_stock(indicator_data[sym], sym_df)
+                        # Apply user's threshold from slider
+                        if cs["total_score"] >= haiku_threshold:
+                            cs["verdict"] = "SONNET_REVIEW"
+                        elif cs["total_score"] >= haiku_threshold - 2:
+                            cs["verdict"] = "WATCH"
+                        else:
+                            cs["verdict"] = "SKIP"
+                        code_scores[sym] = cs
+
+                    # Attach code_score to indicator_data for Haiku/Groq prompt
+                    for sym, cs in code_scores.items():
+                        indicator_data[sym]["_code_score"] = cs
+
+                    # Show code score summary
+                    sonnet_review_count = sum(1 for cs in code_scores.values() if cs["verdict"] == "SONNET_REVIEW")
+                    watch_count_code = sum(1 for cs in code_scores.values() if cs["verdict"] == "WATCH")
+                    skip_count_code = sum(1 for cs in code_scores.values() if cs["verdict"] == "SKIP")
+                    st.caption(
+                        f"📊 Code scores: **{sonnet_review_count}** SONNET_REVIEW | "
+                        f"**{watch_count_code}** WATCH | {skip_count_code} SKIP"
+                    )
+
                     # ─── NEWS CONTEXT (per stock — for Haiku's NEWS category) ───
                     import re as _re
                     _INSTRUCTION_PATTERN = _re.compile(
@@ -412,58 +474,38 @@ def render_scanner():
                         if sym in indicator_data:
                             indicator_data[sym]["_news_context"] = news_text
 
-                    # ─── CODE SCORER (deterministic, before Haiku) ───
-                    from scanner.code_scorer import score_stock, compute_momentum_score, compute_accumulation_score
-                    code_scores = {}
-                    for sym in symbols_to_scan:
-                        if sym not in indicator_data:
-                            continue
-                        sym_df = stock_data_map.get(sym)
-                        cs = score_stock(indicator_data[sym], sym_df)
-                        # Apply user's threshold from slider
-                        if cs["total_score"] >= haiku_threshold:
-                            cs["verdict"] = "SONNET_REVIEW"
-                        elif cs["total_score"] >= haiku_threshold - 2:
-                            cs["verdict"] = "WATCH"
-                        else:
-                            cs["verdict"] = "SKIP"
-                        code_scores[sym] = cs
 
-                    # Attach code_score to indicator_data for Haiku prompt
-                    for sym, cs in code_scores.items():
-                        indicator_data[sym]["_code_score"] = cs
-
-                    # Show code score summary
-                    sonnet_review_count = sum(1 for cs in code_scores.values() if cs["verdict"] == "SONNET_REVIEW")
-                    watch_count_code = sum(1 for cs in code_scores.values() if cs["verdict"] == "WATCH")
-                    skip_count_code = sum(1 for cs in code_scores.values() if cs["verdict"] == "SKIP")
-                    st.caption(
-                        f"📊 Code scores: **{sonnet_review_count}** SONNET_REVIEW | "
-                        f"**{watch_count_code}** WATCH | {skip_count_code} SKIP"
-                    )
-
-                    # Filter: Include all candidate stocks with verdict in (SONNET_REVIEW, WATCH) for scanning
-                    stocks_for_groq = {}
+                    # Filter: Include top 15 highest-conviction candidates with verdict in (SONNET_REVIEW, WATCH)
+                    candidates = []
                     depth_filtered = 0
                     for sym, data in indicator_data.items():
+                        cs_score = code_scores.get(sym, {}).get("total_score", 0)
                         cs_verdict = code_scores.get(sym, {}).get("verdict", "SKIP")
                         if cs_verdict == "SKIP":
                             continue
                         if data.get("sl_depth_pct", 0) > 15:
                             depth_filtered += 1
                             continue
-                        stocks_for_groq[sym] = data
+                        candidates.append((sym, cs_score, data))
 
-                    # Fallback: if all stocks were filtered by depth, include top 10 stocks regardless of depth
+                    candidates.sort(key=lambda x: -x[1])
+                    stocks_for_groq = {sym: data for sym, score, data in candidates[:15]}
+
+                    # Fallback: if no candidates passed, take top 5 scored stocks
                     if not stocks_for_groq and indicator_data:
-                        for sym in list(indicator_data.keys())[:10]:
+                        all_sorted = sorted(
+                            indicator_data.keys(),
+                            key=lambda s: -code_scores.get(s, {}).get("total_score", 0),
+                        )
+                        for sym in all_sorted[:5]:
                             stocks_for_groq[sym] = indicator_data[sym]
 
                     if depth_filtered:
                         st.caption(f"⚠️ {depth_filtered} stocks skipped (SL depth > 15% — too extended)")
 
-                    # Step 2: Primary Scanner (Groq — free)
-                    status_text.text(f"Step 2/3: Primary Scanner (Groq) reviewing {len(stocks_for_groq)} stocks...")
+
+                    # Step 2: Primary Scanner
+                    status_text.text(f"Step 2/3: Primary Scanner reviewing {len(stocks_for_groq)} stocks...")
                     progress.progress(65)
 
                     groq_results, groq_cost = groq_scan_all(
@@ -494,22 +536,33 @@ def render_scanner():
                                 "pattern": "",
                             }
 
+                    # Persist immediately to session state
+                    st.session_state.scan_results = scan_summary
+
+
                     # Show results
                     st.write("**Primary Scanner Results:**")
                     for sym, r in sorted(scan_summary.items(), key=lambda x: -x[1].get("score", 0)):
                         if r.get("verdict") != "SKIP":
                             st.write(f"  [{r.get('track_code', '?')}] {sym}: score={r.get('score', 0)}, verdict={r.get('verdict')}")
 
-                    # Filter: Only high-conviction candidates (verdict in SONNET_REVIEW, TAKE TRADE with score >= threshold) go to Sonnet Detailed Scanner
+                    # Filter: Candidate stocks for Detailed Scanner
                     qualified_sonnet_stocks = [
                         (s, r.get("score", 0)) for s, r in scan_summary.items()
-                        if r.get("verdict") in ("SONNET_REVIEW", "TAKE TRADE") and r.get("score", 0) >= haiku_threshold
+                        if (r.get("verdict") in ("SONNET_REVIEW", "TAKE TRADE", "WATCH") and r.get("score", 0) >= haiku_threshold)
                     ]
+                    # Fallback to top 5 scoring candidates if threshold is high
+                    if not qualified_sonnet_stocks and scan_summary:
+                        qualified_sonnet_stocks = [
+                            (s, r.get("score", 0)) for s, r in sorted(scan_summary.items(), key=lambda x: -x[1].get("score", 0))[:5]
+                        ]
+
                     # Sort by score descending and cap at top 15 candidates
                     qualified_sonnet_stocks.sort(key=lambda x: -x[1])
                     stocks_for_sonnet = [s for s, score in qualified_sonnet_stocks[:15]]
 
-                    st.info(f"🎯 **{len(stocks_for_sonnet)}** High-Conviction Candidates (Score ≥ {haiku_threshold}) → Detailed Scanner (Claude 3.5 Sonnet)")
+                    st.info(f"🎯 **{len(stocks_for_sonnet)}** High-Conviction Candidates → Detailed Scanner")
+
 
                     # Step 3: Detailed Scanner (Sonnet)
                     if stocks_for_sonnet:
@@ -525,6 +578,8 @@ def render_scanner():
                             client=client,
                             market_context=market_context,
                         )
+
+
 
                         # ─── POST-VALIDATOR: enforce hard gates on Sonnet output ───
                         from scanner.post_validator import validate_sonnet_result

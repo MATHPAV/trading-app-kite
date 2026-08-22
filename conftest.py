@@ -33,10 +33,14 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(autouse=True)
 def _reset_news_client_cache():
-    """Reset the IndianAPI news client cache between tests."""
+    """Reset the news client cache between tests."""
     import news.finnhub_client as mod
-    mod._daily_cache.clear()
-    mod._daily_call_count[0] = mod.date.min
-    mod._daily_call_count[1] = 0
-    mod._last_call_time = 0.0
+    if hasattr(mod, "_daily_cache"):
+        mod._daily_cache.clear()
+    if hasattr(mod, "_daily_call_count"):
+        mod._daily_call_count[0] = getattr(mod, "date", date).min
+        mod._daily_call_count[1] = 0
+    if hasattr(mod, "_last_call_time"):
+        mod._last_call_time = 0.0
     yield
+

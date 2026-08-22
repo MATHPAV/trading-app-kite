@@ -168,41 +168,103 @@ def render_journal():
     except Exception as exc:
         st.warning(f"Could not load trades: {exc}")
 
-    # ─── CLOSED TRADES (Option B cards) ───
+    # ─── CLOSED TRADES (Option B cards + Monthly Tracker) ───
     st.divider()
-    st.subheader("📊 Closed Trades")
+    st.subheader("📊 Closed Trades & Performance Analytics")
 
     try:
+        from journal.journal_db import get_closed_trades, get_roi_metrics
         closed = get_closed_trades()
         if closed:
-            total_pnl = sum((t.get("pnl") or 0) for t in closed)
+            roi_data = get_roi_metrics()
+
+            total_pnl = roi_data["total_pnl"]
+            monthly_pnl = roi_data["monthly_pnl"]
+            monthly_roi = roi_data["monthly_roi"]
+            ytd_pnl = roi_data["ytd_pnl"]
+            ytd_roi = roi_data["ytd_roi"]
             wins = sum(1 for t in closed if (t.get("pnl") or 0) > 0)
-            pnl_color = "#4caf50" if total_pnl >= 0 else "#f44336"
+            win_rate = (wins / len(closed) * 100) if closed else 0
 
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Total P&L", f"₹{total_pnl:+,.0f}")
-            c2.metric("Win Rate", f"{wins}/{len(closed)} ({wins/len(closed)*100:.0f}%)")
-            c3.metric("Trades Closed", len(closed))
+            # 4 KPI Metrics Row
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric(
+                "📅 This Month P&L",
+                f"₹{monthly_pnl:+,.0f}",
+                delta=f"{monthly_roi:+.2f}% ROI ({roi_data['monthly_trades_count']} trades)"
+            )
+            c2.metric(
+                "📆 YTD P&L",
+                f"₹{ytd_pnl:+,.0f}",
+                delta=f"{ytd_roi:+.2f}% ROI ({roi_data['ytd_trades_count']} trades)"
+            )
+            c3.metric(
+                "📈 Total P&L",
+                f"₹{total_pnl:+,.0f}",
+                delta=f"{roi_data['total_roi']:+.2f}% ROI"
+            )
+            c4.metric(
+                "🎯 Win Rate",
+                f"{win_rate:.0f}%",
+                delta=f"{wins}/{len(closed)} wins"
+            )
 
+            # ─── MONTHLY P&L BREAKDOWN TRACKER ───
+            st.markdown("#### 📅 Month-on-Month P&L Breakdown")
+            monthly_breakdown = roi_data.get("monthly_breakdown", [])
+            if monthly_breakdown:
+                for m_info in monthly_breakdown:
+                    m_name = m_info["month"]
+                    m_pnl_val = m_info["pnl"]
+                    m_roi_val = m_info["roi"]
+                    m_cnt = m_info["count"]
+                    m_inv = m_info["invested"]
+
+                    color = "#7ee081" if m_pnl_val >= 0 else "#f87171"
+                    emoji = "🟢" if m_pnl_val > 0 else "🔴" if m_pnl_val < 0 else "⚪"
+                    bar_width = min(abs(m_pnl_val) / 60000 * 100, 100)
+
+                    st.markdown(
+                        f"<div style='background:#111b24;border:1px solid #253340;border-left:4px solid {color};"
+                        f"border-radius:6px;padding:0.7rem 1.1rem;margin-bottom:0.5rem;'>"
+                        f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
+                        f"<span style='color:#eaf7ef;font-weight:bold;font-size:0.95rem;'>{emoji} {m_name}</span>"
+                        f"<span style='color:{color};font-weight:bold;font-size:1.0rem;'>₹{m_pnl_val:+,.2f} ({m_roi_val:+.2f}% ROI)</span>"
+                        f"</div>"
+                        f"<div style='display:flex;justify-content:space-between;color:#8ba39b;font-size:0.80rem;margin-top:0.25rem;'>"
+                        f"<span>{m_cnt} trade(s) closed</span>"
+                        f"<span>Capital Invested: ₹{m_inv:,.0f}</span>"
+                        f"</div>"
+                        f"<div style='width:100%;height:4px;background:#253340;border-radius:2px;margin-top:0.4rem;'>"
+                        f"<div style='width:{bar_width}%;height:100%;background:{color};border-radius:2px;'></div>"
+                        f"</div>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+            st.markdown("---")
+
+            # Individual Closed Trade Cards
+            st.markdown("#### 📋 Closed Trade History")
             for t in closed:
                 pnl = t.get("pnl") or 0
-                color = "#4caf50" if pnl >= 0 else "#f44336"
+                color = "#7ee081" if pnl >= 0 else "#f87171"
                 emoji = "✅" if pnl > 0 else "❌"
                 outcome = t.get("outcome", "—")
                 pattern = t.get("pattern", "—")
+                exit_date_str = t.get("exit_date") or "—"
 
                 col_card, col_del = st.columns([10, 1])
                 with col_card:
                     st.markdown(
-                        f"<div style='background:#262626;border:1px solid #333;border-left:4px solid {color};"
+                        f"<div style='background:#111b24;border:1px solid #253340;border-left:4px solid {color};"
                         f"border-radius:6px;padding:0.7rem 1rem;margin-bottom:0.4rem;'>"
                         f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
-                        f"<span style='font-weight:bold;color:#fff;'>{emoji} {t['symbol']}</span>"
-                        f"<span style='color:{color};font-weight:bold;'>₹{pnl:+,.0f}</span>"
+                        f"<span style='font-weight:bold;color:#eaf7ef;'>{emoji} {t['symbol']}</span>"
+                        f"<span style='color:{color};font-weight:bold;'>₹{pnl:+,.2f}</span>"
                         f"</div>"
-                        f"<div style='color:#9e9e9e;font-size:0.8rem;margin-top:0.2rem;'>"
-                        f"Entry ₹{t['entry_price']:,.0f} → Exit ₹{t.get('exit_price', 0):,.0f} │ "
-                        f"{outcome} │ {pattern}"
+                        f"<div style='color:#8ba39b;font-size:0.8rem;margin-top:0.2rem;'>"
+                        f"Entry ₹{t['entry_price']:,.2f} → Exit ₹{t.get('exit_price', 0):,.2f} │ "
+                        f"Date: {exit_date_str} │ {outcome} │ {pattern}"
                         f"</div>"
                         f"</div>",
                         unsafe_allow_html=True,
@@ -213,9 +275,9 @@ def render_journal():
                         delete_trade(t["id"])
                         st.rerun()
         else:
-            st.info("No closed trades yet.")
-    except Exception:
-        pass
+            st.info("No closed trades yet. Monthly tracker will appear after you close trades.")
+    except Exception as exc:
+        st.warning(f"Could not load closed trades: {exc}")
 
     # ─── LOG NEW TRADE ───
     st.divider()

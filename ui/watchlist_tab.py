@@ -19,12 +19,31 @@ def _is_market_hours() -> bool:
 def _should_auto_refresh() -> bool:
     if not _is_market_hours():
         return False
-    last = st.session_state.get("_news_last_refresh", 0)
-    if last == 0:
-        # First load — set it now to prevent immediate rerun loop
-        st.session_state["_news_last_refresh"] = _time.time()
+    # Never trigger auto-refresh while a scan is in progress
+    if st.session_state.get("_scan_running", False):
         return False
-    return (_time.time() - last) >= 120
+    last = st.session_state.get("_news_last_refresh", 0)
+    now = _time.time()
+    if last == 0:
+        st.session_state["_news_last_refresh"] = now
+        return False
+    if (now - last) >= 120:
+        st.session_state["_news_last_refresh"] = now
+        return True
+    return False
+
+
+
+def _format_volume(vol: int | float) -> str:
+    if not vol or vol <= 0:
+        return "—"
+    if vol >= 10_000_000:
+        return f"{vol / 10_000_000:.2f}Cr"
+    elif vol >= 100_000:
+        return f"{vol / 100_000:.1f}L"
+    elif vol >= 1000:
+        return f"{vol / 1000:.0f}K"
+    return str(int(vol))
 
 
 def render_watchlist():
@@ -83,7 +102,7 @@ def render_watchlist():
     except Exception:
         pass
 
-    # Kite handler for live/closing prices
+    # Kite handler for live/closing prices & volume
     kite_handler = None
     try:
         from data.kite_handler import KiteHandler
@@ -110,12 +129,14 @@ def render_watchlist():
         qty = pos.get("quantity", 0)
         symbol = pos.get("symbol", "")
 
-        # Fetch live/closing price
+        # Fetch live/closing price & volume
         current = entry
+        volume = 0
         if kite_handler:
             try:
                 q = kite_handler.get_quote(symbol)
                 current = q["ltp"]
+                volume = q.get("volume", 0)
             except Exception:
                 pass
 
@@ -156,6 +177,8 @@ def render_watchlist():
             "entry": entry,
             "qty": qty,
             "ltp": current,
+            "volume": volume,
+            "volume_str": _format_volume(volume),
             "pnl": pnl,
             "pnl_pct": pnl_pct,
             "sl": sl,
@@ -207,25 +230,23 @@ def render_watchlist():
     risk_pct = (total_risk_at_sl / 1500000 * 100) if total_risk_at_sl else 0  # vs 15L capital
 
     st.markdown(
-        f"<div style='display:flex;gap:1rem;padding:0.4rem 0;flex-wrap:wrap;font-size:0.8rem;'>"
-        f"<span style='background:#111b24;border:1px solid #253340;border-radius:4px;padding:4px 10px;'>"
-        f"<b style='color:#eaf7ef;'>Positions</b> <span style='color:#2fc9b8;'>{pos_count}</span>"
-        f"<span style='color:#8ba39b;'> · {deployed_str} deployed</span></span>"
-        f"<span style='background:#111b24;border:1px solid #253340;border-radius:4px;padding:4px 10px;'>"
-        f"<b style='color:#eaf7ef;'>Open P&L</b> "
-        f"<span style='color:{pnl_color};'>₹{total_pnl:+,.0f} · {pnl_pct_total:+.2f}%</span></span>"
-        f"<span style='background:#111b24;border:1px solid #253340;border-radius:4px;padding:4px 10px;'>"
-        f"<b style='color:#eaf7ef;'>Risk at SL</b> "
-        f"<span style='color:#ffb703;'>₹{total_risk_at_sl:,.0f} · {risk_pct:.1f}% of capital</span></span>"
-        f"<span style='background:#111b24;border:1px solid #253340;border-radius:4px;padding:4px 10px;'>"
-        f"<b style='color:#eaf7ef;'>Entry queue</b> "
-        f"<span style='color:#2fc9b8;'>{len(entry_queue[:10])}</span>"
-        f"<span style='color:#8ba39b;'> of {take_count} ranked</span></span>"
-        f"<span style='background:#111b24;border:1px solid #253340;border-radius:4px;padding:4px 10px;'>"
-        f"<b style='color:#eaf7ef;'>Watch</b> "
-        f"<span style='color:#8ba39b;'>{wait_count}</span>"
-        f"{'<span style=\"color:#ffb703;\"> review threshold ⚠</span>' if wait_count > 50 else ''}"
-        f"</span>"
+        f"<div style='display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:0.8rem;margin-bottom:1rem;margin-top:0.4rem;'>"
+        f"<div class='glass-card' style='border-top:3px solid #2fc9b8;margin:0;padding:10px 14px;'>"
+        f"<div style='color:#cbd5e1;font-size:0.72rem;font-weight:600;text-transform:uppercase;'>Positions</div>"
+        f"<div style='font-size:1.2rem;font-weight:700;color:#ffffff;margin-top:2px;'>{pos_count} <span style='font-size:0.78rem;color:#cbd5e1;font-weight:500;'>({deployed_str} deployed)</span></div>"
+        f"</div>"
+        f"<div class='glass-card' style='border-top:3px solid {pnl_color};margin:0;padding:10px 14px;'>"
+        f"<div style='color:#cbd5e1;font-size:0.72rem;font-weight:600;text-transform:uppercase;'>Open P&L</div>"
+        f"<div style='font-size:1.2rem;font-weight:700;color:{pnl_color};margin-top:2px;'>₹{total_pnl:+,.0f} <span style='font-size:0.80rem;'>({pnl_pct_total:+.2f}%)</span></div>"
+        f"</div>"
+        f"<div class='glass-card' style='border-top:3px solid #ffb703;margin:0;padding:10px 14px;'>"
+        f"<div style='color:#cbd5e1;font-size:0.72rem;font-weight:600;text-transform:uppercase;'>Risk at SL Anchor</div>"
+        f"<div style='font-size:1.2rem;font-weight:700;color:#ffb703;margin-top:2px;'>₹{total_risk_at_sl:,.0f} <span style='font-size:0.78rem;color:#cbd5e1;'>({risk_pct:.1f}% Cap)</span></div>"
+        f"</div>"
+        f"<div class='glass-card' style='border-top:3px solid #7ee081;margin:0;padding:10px 14px;'>"
+        f"<div style='color:#cbd5e1;font-size:0.72rem;font-weight:600;text-transform:uppercase;'>Entry Queue</div>"
+        f"<div style='font-size:1.2rem;font-weight:700;color:#7ee081;margin-top:2px;'>{len(entry_queue[:10])} <span style='font-size:0.78rem;color:#cbd5e1;'>of {take_count} ranked</span></div>"
+        f"</div>"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -242,19 +263,20 @@ def render_watchlist():
         # ─── OPEN POSITIONS TABLE (compact, dense rows) ───
         if position_data:
             st.markdown(
-                "<div style='color:#8ba39b;font-size:0.75rem;margin-bottom:4px;'>"
+                "<div style='color:#cbd5e1;font-size:0.78rem;margin-bottom:4px;font-weight:600;'>"
                 "Open positions sorted by distance to SL — closest first</div>",
                 unsafe_allow_html=True,
             )
 
-            # Table header
+            # Table header with Volume
             st.markdown(
-                "<div style='display:grid;grid-template-columns:2fr 1.2fr 0.8fr 1.2fr 1.8fr 1fr 1fr 1fr;"
-                "gap:0;padding:4px 8px;border-bottom:1px solid #253340;font-size:0.7rem;color:#8ba39b;'>"
-                "<span>Symbol</span><span>Entry</span><span>Qty</span><span>LTP</span>"
-                "<span>P&L</span><span>SL</span><span>Dist SL</span><span></span></div>",
+                "<div style='display:grid;grid-template-columns:1.8fr 1.1fr 0.7fr 1.1fr 1fr 1.6fr 1fr 0.9fr 1fr;"
+                "gap:0;padding:6px 8px;border-bottom:1px solid #253340;font-size:0.75rem;color:#7ee081;font-weight:700;text-transform:uppercase;'>"
+                "<span>Symbol</span><span>Entry</span><span>Qty</span><span>LTP</span><span>Vol</span>"
+                "<span>P&L</span><span>SL</span><span>Dist SL</span><span>Status</span></div>",
                 unsafe_allow_html=True,
             )
+
 
             # Table rows (compact 32px each)
             for p in position_data:
@@ -262,19 +284,21 @@ def render_watchlist():
                 dist_color = "#f87171" if p["dist_sl_pct"] < 3 else "#ffb703" if p["dist_sl_pct"] < 5 else "#7ee081"
 
                 st.markdown(
-                    f"<div style='display:grid;grid-template-columns:2fr 1.2fr 0.8fr 1.2fr 1.8fr 1fr 1fr 1fr;"
-                    f"gap:0;padding:5px 8px;border-bottom:1px solid #253340;font-size:0.8rem;align-items:center;'>"
-                    f"<span style='font-weight:bold;color:#eaf7ef;'>{p['symbol']}</span>"
-                    f"<span style='color:#8ba39b;'>{p['entry']:,.2f}</span>"
-                    f"<span style='color:#8ba39b;'>{p['qty']}</span>"
-                    f"<span style='color:#eaf7ef;'>{p['ltp']:,.2f}</span>"
-                    f"<span style='color:{pnl_color};'>{p['pnl']:+,.0f} · {p['pnl_pct']:+.1f}%</span>"
-                    f"<span style='color:#8ba39b;'>{p['sl']:,.0f}</span>"
-                    f"<span style='color:{dist_color};font-weight:bold;'>{p['dist_sl_pct']:.1f}%</span>"
-                    f"<span style='color:{p['status_color']};font-size:0.7rem;'>{p['status']}</span>"
+                    f"<div style='display:grid;grid-template-columns:1.8fr 1.1fr 0.7fr 1.1fr 1fr 1.6fr 1fr 0.9fr 1fr;"
+                    f"gap:0;padding:6px 8px;border-bottom:1px solid #1a2a36;font-size:0.85rem;align-items:center;'>"
+                    f"<span style='font-weight:700;color:#ffffff;'>{p['symbol']}</span>"
+                    f"<span style='color:#f8fafc;font-weight:600;'>₹{p['entry']:,.2f}</span>"
+                    f"<span style='color:#f8fafc;font-weight:600;'>{p['qty']}</span>"
+                    f"<span style='color:#ffffff;font-weight:700;'>₹{p['ltp']:,.2f}</span>"
+                    f"<span style='color:#2fc9b8;'>{p['volume_str']}</span>"
+                    f"<span style='color:{pnl_color};font-weight:700;'>{p['pnl']:+,.0f} · {p['pnl_pct']:+.1f}%</span>"
+                    f"<span style='color:#f8fafc;font-weight:600;'>₹{p['sl']:,.0f}</span>"
+                    f"<span style='color:{dist_color};font-weight:700;'>{p['dist_sl_pct']:.1f}%</span>"
+                    f"<span style='color:{p['status_color']};font-size:0.75rem;font-weight:700;'>{p['status']}</span>"
                     f"</div>",
                     unsafe_allow_html=True,
                 )
+
 
                 # Fire alerts for critical positions
                 if p["status"] == "SL HIT" and f"alerted_sl_{p['symbol']}" not in st.session_state:
@@ -286,30 +310,24 @@ def render_watchlist():
                     except Exception:
                         pass
         else:
-            st.info("No open positions. Log trades from the Act tab.")
+            st.caption("_No open positions in trading journal_")
 
         st.markdown("")
 
         # ─── RANKED WATCHLIST TABLE (bottom section) ───
         st.markdown(
-            "<div style='color:#8ba39b;font-size:0.75rem;margin-bottom:4px;margin-top:1rem;'>"
+            "<div style='color:#cbd5e1;font-size:0.78rem;margin-bottom:4px;margin-top:1.2rem;font-weight:600;'>"
             "Watchlist ranked by score · top 10</div>",
             unsafe_allow_html=True,
         )
 
         # Filter chips
-        filter_key = st.radio(
-            "Filter",
-            ["Act", "Wait", "All"],
-            horizontal=True,
-            label_visibility="collapsed",
-            key="watchlist_filter",
-        )
+        filter_option = st.radio("Watchlist Filter", ["Act", "Wait", "All"], index=0, horizontal=True, key="wl_filter_radio", label_visibility="collapsed")
 
-        if filter_key == "Act":
-            filtered = {s: r for s, r in actionable.items() if r.get("verdict") == "TAKE TRADE"}
-        elif filter_key == "Wait":
-            filtered = {s: r for s, r in actionable.items() if r.get("verdict") == "WAIT"}
+        if filter_option == "Act":
+            filtered = {s: r for s, r in actionable.items() if r.get("verdict", "").startswith("TAKE TRADE")}
+        elif filter_option == "Wait":
+            filtered = {s: r for s, r in actionable.items() if r.get("verdict", "") == "WAIT"}
         else:
             filtered = actionable
 
@@ -319,9 +337,9 @@ def render_watchlist():
         if sorted_filtered:
             # Table header
             st.markdown(
-                "<div style='display:grid;grid-template-columns:0.4fr 2fr 0.8fr 1.2fr 1.2fr 1fr 2fr;"
-                "gap:0;padding:4px 8px;border-bottom:1px solid #253340;font-size:0.7rem;color:#8ba39b;'>"
-                "<span>#</span><span>Symbol</span><span>Score</span><span>CMP</span>"
+                "<div style='display:grid;grid-template-columns:0.4fr 1.8fr 0.7fr 1fr 0.9fr 1fr 1fr 1.8fr;"
+                "gap:0;padding:6px 8px;border-bottom:1px solid #253340;font-size:0.75rem;color:#7ee081;font-weight:700;text-transform:uppercase;'>"
+                "<span>#</span><span>Symbol</span><span>Score</span><span>CMP</span><span>Vol</span>"
                 "<span>Entry</span><span>To entry</span><span>Sector</span></div>",
                 unsafe_allow_html=True,
             )
@@ -334,10 +352,11 @@ def render_watchlist():
                 entry_level = sonnet.get("trade_setup", {}).get("entry", sonnet.get("entry", ""))
                 sector = get_sector(sym)
 
-                # CMP + to-entry calculation
+                # CMP + to-entry + volume calculation
                 cmp_str = "—"
+                vol_str = "—"
                 to_entry_str = "—"
-                to_entry_color = "#8ba39b"
+                to_entry_color = "#cbd5e1"
                 track_code = sonnet.get("track_code", r.get("track_code", ""))
                 track_label = f"[{track_code}] " if track_code else ""
 
@@ -345,11 +364,12 @@ def render_watchlist():
                     try:
                         q = kite_handler.get_quote(sym)
                         cmp = q["ltp"]
-                        cmp_str = f"{cmp:,.1f}"
+                        cmp_str = f"₹{cmp:,.1f}"
+                        vol_str = _format_volume(q.get("volume", 0))
                         if entry_level:
                             to_entry = (float(entry_level) - cmp) / cmp * 100
                             to_entry_str = f"{to_entry:+.1f}%"
-                            to_entry_color = "#7ee081" if to_entry <= 0 else "#ffb703" if to_entry < 3 else "#8ba39b"
+                            to_entry_color = "#7ee081" if to_entry <= 0 else "#ffb703" if to_entry < 3 else "#cbd5e1"
                     except Exception:
                         pass
 
@@ -357,20 +377,22 @@ def render_watchlist():
                 sector_label = sector
 
                 st.markdown(
-                    f"<div style='display:grid;grid-template-columns:0.4fr 2fr 0.8fr 1.2fr 1.2fr 1fr 2fr;"
-                    f"gap:0;padding:5px 8px;border-bottom:1px solid #253340;font-size:0.8rem;align-items:center;'>"
-                    f"<span style='color:#8ba39b;'>{i}</span>"
-                    f"<span style='font-weight:bold;color:#eaf7ef;'><span style='color:#2fc9b8;font-size:0.65rem;'>{track_label}</span>{sym}</span>"
-                    f"<span style='color:#2fc9b8;font-weight:bold;'>{score}</span>"
-                    f"<span style='color:#8ba39b;'>{cmp_str}</span>"
-                    f"<span style='color:#8ba39b;'>{entry_level if entry_level else '—'}</span>"
-                    f"<span style='color:{to_entry_color};'>{to_entry_str}</span>"
-                    f"<span style='color:#8ba39b;font-size:0.7rem;'>{sector_label}</span>"
+                    f"<div style='display:grid;grid-template-columns:0.4fr 1.8fr 0.7fr 1fr 0.9fr 1fr 1fr 1.8fr;"
+                    f"gap:0;padding:6px 8px;border-bottom:1px solid #1a2a36;font-size:0.85rem;align-items:center;'>"
+                    f"<span style='color:#cbd5e1;font-weight:600;'>{i}</span>"
+                    f"<span style='font-weight:700;color:#ffffff;'><span style='color:#2fc9b8;font-size:0.68rem;'>{track_label}</span>{sym}</span>"
+                    f"<span style='color:#2fc9b8;font-weight:700;'>{score}</span>"
+                    f"<span style='color:#ffffff;font-weight:600;'>{cmp_str}</span>"
+                    f"<span style='color:#2fc9b8;'>{vol_str}</span>"
+                    f"<span style='color:#ffffff;font-weight:600;'>{entry_level if entry_level else '—'}</span>"
+                    f"<span style='color:{to_entry_color};font-weight:700;'>{to_entry_str}</span>"
+                    f"<span style='color:#cbd5e1;font-size:0.75rem;'>{sector_label}</span>"
                     f"</div>",
                     unsafe_allow_html=True,
                 )
         else:
             st.caption("_No stocks in this filter. Run a scan._")
+
 
     # ═══════════════════════════════════════════════════════════════════
     # SIDEBAR: Entry queue + News
@@ -379,24 +401,23 @@ def render_watchlist():
     with sidebar_col:
         # ─── ENTRY QUEUE (nearest first) ───
         st.markdown(
-            "<div style='font-weight:bold;color:#eaf7ef;font-size:0.85rem;margin-bottom:4px;'>"
+            "<div style='font-weight:700;color:#ffffff;font-size:0.88rem;margin-bottom:6px;'>"
             "Entry queue nearest first</div>",
             unsafe_allow_html=True,
         )
 
         if entry_queue:
             for eq in entry_queue[:8]:
-                to_entry_color = "#7ee081" if eq["to_entry_pct"] <= 0 else "#ffb703" if abs(eq["to_entry_pct"]) < 3 else "#8ba39b"
+                to_entry_color = "#7ee081" if eq["to_entry_pct"] <= 0 else "#ffb703" if abs(eq["to_entry_pct"]) < 3 else "#cbd5e1"
                 st.markdown(
-                    f"<div style='background:#111b24;border:1px solid #253340;border-radius:4px;"
-                    f"padding:6px 8px;margin-bottom:4px;'>"
+                    f"<div class='glass-card' style='border-left:3px solid #7ee081;padding:8px 12px;margin-bottom:6px;margin-top:2px;'>"
                     f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
-                    f"<span style='font-weight:bold;color:#eaf7ef;font-size:0.85rem;'>{eq['symbol']}</span>"
-                    f"<span style='color:#2fc9b8;font-size:0.75rem;'>{eq['score']}</span>"
+                    f"<span style='font-weight:700;color:#ffffff;font-size:0.88rem;'>{eq['symbol']}</span>"
+                    f"<span style='background:rgba(17,46,26,0.8);color:#7ee081;border:1px solid #7ee081;padding:1px 6px;border-radius:4px;font-size:0.75rem;font-weight:700;'>{eq['score']}/10</span>"
                     f"</div>"
-                    f"<div style='color:#8ba39b;font-size:0.72rem;'>"
-                    f"CMP {eq['cmp']:,.1f} → entry {eq['entry']:,.1f}"
-                    f"<span style='color:{to_entry_color};font-weight:bold;margin-left:6px;'>"
+                    f"<div style='color:#cbd5e1;font-size:0.78rem;margin-top:3px;font-weight:500;'>"
+                    f"CMP ₹{eq['cmp']:,.1f} → entry ₹{eq['entry']:,.1f}"
+                    f"<span style='color:{to_entry_color};font-weight:700;margin-left:6px;'>"
                     f"{eq['to_entry_pct']:+.1f}%</span>"
                     f"</div></div>",
                     unsafe_allow_html=True,
@@ -437,8 +458,6 @@ def render_watchlist():
         except Exception:
             st.caption("_News unavailable_")
 
-        if _is_market_hours() and _should_auto_refresh():
-            st.rerun()
 
 
 # ===========================================================================

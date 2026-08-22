@@ -49,7 +49,7 @@ def main():
         return
 
     # Check if this is today's combined test run or standard schedule
-    is_test_run = "--test-run" in args or True  # Today's run executes both
+    is_test_run = "--test-run" in args
 
     logger.info("Executing 8:00 PM IST Post-Market Intelligence Run (Weekday: %s)...", weekday)
 

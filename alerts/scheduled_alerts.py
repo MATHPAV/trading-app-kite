@@ -75,43 +75,47 @@ def format_evening_summary(
 
     total = len(haiku_results)
 
-    # Merge results to get true final verdicts (Sonnet takes precedence)
-    merged = {}
-    for sym, r in haiku_results.items():
-        merged[sym] = r.copy()
-        if sym in sonnet_results:
-            merged[sym].update(sonnet_results[sym])
+    # Base evening summary strictly on Sonnet Stage 2 results (ignoring raw Haiku primary scans)
+    take_trade = []
+    wait = []
 
-    take_trade = [s for s, r in merged.items() if r.get("verdict") in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY")]
-    wait = [s for s, r in merged.items() if r.get("verdict") in ("WAIT", "WATCH", "SONNET_REVIEW") and r.get("verdict") != "SKIP"]
+    for sym, r in sonnet_results.items():
+        v = str(r.get("verdict", "")).strip().upper()
+        if v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY"):
+            take_trade.append(sym)
+        elif v in ("WATCH", "WAIT", "HOLD"):
+            wait.append(sym)
 
     pnl_sign = "+" if portfolio_pnl >= 0 else ""
     lines = [
         f"📋 <b>EOD Summary — {date_str}</b>",
-        f"Scan: {total} stocks | ✅ Take Trade: {len(take_trade)} | ⏳ Wait/Watch: {len(wait)}",
+        f"Scan: {total} stocks screened | ✅ Take Trade: {len(take_trade)} | ⏳ Wait/Watch: {len(wait)}",
         f"Portfolio P&L: {pnl_sign}₹{portfolio_pnl:,.0f}",
     ]
 
-    if take_trade:
-        lines.append("\n<b>Take Trade:</b>")
-        for sym in take_trade:
-            r = merged[sym]
-            pattern = r.get("pattern", "")
-            score = r.get("score", 0)
-            entry = r.get("entry", r.get("trade_setup", {}).get("entry", "—"))
-            sl = r.get("sl", r.get("trade_setup", {}).get("sl", "—"))
-            t1 = r.get("t1", r.get("trade_setup", {}).get("t1", "—"))
-            sector = get_sector(sym)
-            lines.append(f"• <b>{sym}</b> [{sector}] — Score: {score}/10 | Entry: ₹{entry} | SL: ₹{sl} | T1: ₹{t1}")
+    if not take_trade and not wait:
+        lines.append("\nℹ️ <b>No stocks qualified today after Sonnet Stage 2 analysis.</b>")
+    else:
+        if take_trade:
+            lines.append("\n<b>Take Trade:</b>")
+            for sym in take_trade:
+                r = sonnet_results[sym]
+                pattern = r.get("pattern", "")
+                score = r.get("score", 0)
+                entry = r.get("entry", r.get("trade_setup", {}).get("entry", "—"))
+                sl = r.get("sl", r.get("trade_setup", {}).get("sl", "—"))
+                t1 = r.get("t1", r.get("trade_setup", {}).get("t1", "—"))
+                sector = get_sector(sym)
+                lines.append(f"• <b>{sym}</b> [{sector}] — Score: {score}/10 | Entry: ₹{entry} | SL: ₹{sl} | T1: ₹{t1}")
 
-    if wait:
-        lines.append("\n<b>Wait / Watch:</b>")
-        for sym in wait[:10]:  # Limit top 10 wait/watch
-            r = merged[sym]
-            pattern = r.get("pattern", "")
-            score = r.get("score", 0)
-            sector = get_sector(sym)
-            lines.append(f"• <b>{sym}</b> [{sector}] — {pattern} (Score: {score}/10)")
+        if wait:
+            lines.append("\n<b>Wait / Watch:</b>")
+            for sym in wait[:10]:  # Limit top 10 wait/watch
+                r = sonnet_results[sym]
+                pattern = r.get("pattern", "")
+                score = r.get("score", 0)
+                sector = get_sector(sym)
+                lines.append(f"• <b>{sym}</b> [{sector}] — {pattern} (Score: {score}/10)")
 
     return "\n".join(lines)
 

@@ -40,8 +40,8 @@ def _make_tick_buffer(prices: list[float], volume: int = 100000) -> list[dict]:
 class TestTelegramBot:
     def test_send_message_returns_true_on_success(self, monkeypatch):
         import alerts.telegram_bot as bot
-        monkeypatch.setattr(bot, "TELEGRAM_BOT_TOKEN", "test_token")
-        monkeypatch.setattr(bot, "TELEGRAM_CHAT_ID", "12345")
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test_token")
+        monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -54,8 +54,8 @@ class TestTelegramBot:
 
     def test_send_message_returns_false_on_failure(self, monkeypatch):
         import alerts.telegram_bot as bot
-        monkeypatch.setattr(bot, "TELEGRAM_BOT_TOKEN", "test_token")
-        monkeypatch.setattr(bot, "TELEGRAM_CHAT_ID", "12345")
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test_token")
+        monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
 
         mock_resp = MagicMock()
         mock_resp.status_code = 500
@@ -65,30 +65,21 @@ class TestTelegramBot:
 
         assert result is False
 
-    def test_send_message_returns_false_when_not_configured(self, monkeypatch):
+    def test_send_message_returns_false_when_not_configured(self):
         import alerts.telegram_bot as bot
-        monkeypatch.setattr(bot, "TELEGRAM_BOT_TOKEN", "")
-        monkeypatch.setattr(bot, "TELEGRAM_CHAT_ID", "")
-        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
-        monkeypatch.setenv("TELEGRAM_CHAT_ID", "")
+        with patch("alerts.telegram_bot._get_credentials", return_value=("", "")):
+            result = bot.send_message("Hello")
+            assert result is False
 
-        result = bot.send_message("Hello")
-        assert result is False
-
-    def test_is_configured_true_when_both_set(self, monkeypatch):
+    def test_is_configured_true_when_both_set(self):
         import alerts.telegram_bot as bot
-        monkeypatch.setattr(bot, "TELEGRAM_BOT_TOKEN", "token")
-        monkeypatch.setattr(bot, "TELEGRAM_CHAT_ID", "123")
+        with patch("alerts.telegram_bot._get_credentials", return_value=("token", "12345")):
+            assert bot.is_configured() is True
 
-        assert bot.is_configured() is True
-
-    def test_is_configured_false_when_token_missing(self, monkeypatch):
+    def test_is_configured_false_when_token_missing(self):
         import alerts.telegram_bot as bot
-        monkeypatch.setattr(bot, "TELEGRAM_BOT_TOKEN", "")
-        monkeypatch.setattr(bot, "TELEGRAM_CHAT_ID", "123")
-        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
-
-        assert bot.is_configured() is False
+        with patch("alerts.telegram_bot._get_credentials", return_value=("", "12345")):
+            assert bot.is_configured() is False
 
 
 # ---------------------------------------------------------------------------
@@ -287,19 +278,20 @@ class TestScheduledAlerts:
         from alerts.scheduled_alerts import format_evening_summary
 
         haiku = {
-            "RELIANCE": {"verdict": "TAKE TRADE", "pattern": "Triangle", "score": 8},
-            "INFY": {"verdict": "WAIT", "pattern": "Flag", "score": 6},
+            "RELIANCE": {"verdict": "SONNET_REVIEW", "pattern": "Triangle", "score": 8},
+            "INFY": {"verdict": "SONNET_REVIEW", "pattern": "Flag", "score": 6},
             "TCS": {"verdict": "SKIP", "pattern": "None", "score": 3},
         }
         sonnet = {
-            "RELIANCE": {"pattern": "Ascending Triangle", "score": 8.5},
+            "RELIANCE": {"verdict": "TAKE TRADE", "pattern": "Ascending Triangle", "score": 8.5},
+            "INFY": {"verdict": "WAIT", "pattern": "Flag", "score": 6},
         }
 
         text = format_evening_summary(haiku, sonnet, portfolio_pnl=34200, date_str="27 May 2026")
 
         assert "EOD Summary" in text
         assert "Take Trade: 1" in text
-        assert "Wait: 1" in text
+        assert "Wait/Watch: 1" in text
         assert "RELIANCE" in text
         assert "+₹34,200" in text
 
@@ -307,15 +299,21 @@ class TestScheduledAlerts:
         from alerts.scheduled_alerts import format_evening_summary
 
         haiku = {
-            "A": {"verdict": "TAKE TRADE", "pattern": "X", "score": 8},
-            "B": {"verdict": "TAKE TRADE", "pattern": "Y", "score": 7},
-            "C": {"verdict": "WAIT", "pattern": "Z", "score": 6},
+            "A": {"verdict": "SONNET_REVIEW", "pattern": "X", "score": 8},
+            "B": {"verdict": "SONNET_REVIEW", "pattern": "Y", "score": 7},
+            "C": {"verdict": "SONNET_REVIEW", "pattern": "Z", "score": 6},
             "D": {"verdict": "SKIP", "pattern": "W", "score": 2},
             "E": {"verdict": "SKIP", "pattern": "V", "score": 1},
         }
+        sonnet = {
+            "A": {"verdict": "TAKE TRADE", "pattern": "X", "score": 8},
+            "B": {"verdict": "TAKE TRADE", "pattern": "Y", "score": 7},
+            "C": {"verdict": "WAIT", "pattern": "Z", "score": 6},
+        }
 
-        text = format_evening_summary(haiku, {}, date_str="27 May 2026")
+        text = format_evening_summary(haiku, sonnet, date_str="27 May 2026")
 
         assert "5 stocks" in text
         assert "Take Trade: 2" in text
-        assert "Wait: 1" in text
+        assert "Wait/Watch: 1" in text
+

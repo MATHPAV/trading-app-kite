@@ -14,10 +14,10 @@ from typing import Tuple, Optional
 logger = logging.getLogger(__name__)
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = "llama-3.3-70b-versatile"
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_MODEL = "meta-llama/llama-3.3-70b-instruct"
+OPENROUTER_MODEL = "openai/gpt-oss-120b"
 
 def call_llama_3_3(
     system_prompt: str,
@@ -26,11 +26,11 @@ def call_llama_3_3(
     max_tokens: int = 2500,
 ) -> str:
     """
-    Call Llama 3.3 70B via Groq API (Primary - Free) or OpenRouter (Fallback).
+    Call Groq GPT-120B (openai/gpt-oss-120b) API (Primary) or OpenRouter (Fallback).
     """
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
 
-    # 1. Try Groq API if key is set
+    # 1. Try Groq API with openai/gpt-oss-120b
     if groq_key and not groq_key.startswith("gsk_placeholder"):
         headers = {
             "Authorization": f"Bearer {groq_key}",
@@ -50,7 +50,7 @@ def call_llama_3_3(
             if resp.status_code == 200:
                 data = resp.json()
                 content = data["choices"][0]["message"]["content"]
-                logger.info("Successfully generated Llama 3.3 response via Groq API.")
+                logger.info("Successfully generated response via Groq API (openai/gpt-oss-120b).")
                 return content.strip()
         except Exception as exc:
             logger.warning("Groq API call failed: %s — Falling back to OpenRouter.", exc)
@@ -82,8 +82,8 @@ def call_llama_3_3(
         resp.raise_for_status()
         data = resp.json()
         content = data["choices"][0]["message"]["content"]
-        logger.info("Successfully generated Llama 3.3 response via OpenRouter.")
+        logger.info("Successfully generated response via OpenRouter (openai/gpt-oss-120b).")
         return content.strip()
     except Exception as exc:
-        logger.error("OpenRouter Llama 3.3 API call failed: %s", exc)
+        logger.error("OpenRouter API call failed: %s", exc)
         return ""

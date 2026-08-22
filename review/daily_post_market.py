@@ -56,7 +56,10 @@ def init_position_review_tables():
     conn.commit()
     conn.close()
 
-init_position_review_tables()
+try:
+    init_position_review_tables()
+except Exception as _e:
+    logger.warning("Position review table initialization deferred: %s", _e)
 
 
 def check_kite_token_health() -> bool:
@@ -123,11 +126,11 @@ def run_daily_post_market_review(review_date_str: Optional[str] = None) -> List[
         pass
 
     reviews_generated = []
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     cur = conn.cursor()
 
     for trade in open_trades:
-        symbol = trade["symbol"]
+        symbol = str(trade["symbol"]).strip().replace(" ", "")
         entry_price = float(trade["entry_price"])
         sl_anchor = float(trade.get("sl_current") or trade["sl"])
         t1 = float(trade["t1"])
@@ -173,13 +176,15 @@ def run_daily_post_market_review(review_date_str: Optional[str] = None) -> List[
             INSERT INTO position_reviews (
                 review_date, trade_id, symbol, target_status, verdict, verdict_reason,
                 ltp, entry_price, sl_anchor, t1, t2, unrealised_pct, mfe_pct, give_back_pct,
-                window_a_json, window_b_json, window_c_json, window_d_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                conviction, thesis_status, window_a_json, window_b_json, window_c_json, window_d_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(review_date, trade_id) DO UPDATE SET
                 target_status = excluded.target_status,
                 verdict = excluded.verdict,
                 verdict_reason = excluded.verdict_reason,
                 ltp = excluded.ltp,
+                conviction = excluded.conviction,
+                thesis_status = excluded.thesis_status,
                 unrealised_pct = excluded.unrealised_pct,
                 mfe_pct = excluded.mfe_pct,
                 give_back_pct = excluded.give_back_pct
@@ -187,6 +192,8 @@ def run_daily_post_market_review(review_date_str: Optional[str] = None) -> List[
             today_str, trade["id"], symbol, target_status, eval_res["verdict"], eval_res["verdict_reason"],
             cmp, entry_price, sl_anchor, t1, t2,
             window_a.get("unrealised_pct", 0.0), window_a.get("mfe_pct", 0.0), window_a.get("give_back_pct", 0.0),
+            eval_res.get("conviction", 10 if eval_res["verdict"] == "EXIT" else 7),
+            eval_res.get("thesis_status", "BROKEN" if eval_res["verdict"] == "EXIT" else ("WEAKENING" if eval_res["verdict"] == "TRIM_50" else "INTACT")),
             pd.Series(eval_res.get("window_a", {})).to_json(),
             pd.Series(eval_res.get("window_b", {})).to_json(),
             pd.Series(eval_res.get("window_c", {})).to_json(),
@@ -206,6 +213,16 @@ def run_daily_post_market_review(review_date_str: Optional[str] = None) -> List[
 
     conn.commit()
     conn.close()
+
+    # If Friday 8 PM run, trigger Weekly Opportunity Loss & Closed-Loop Discovery Pipeline
+    if date.today().weekday() == 4:
+        try:
+            from analytics.opportunity_audit import run_full_trade_audit, feed_missed_winners_to_discovery_lab
+            logger.info("Friday 8:00 PM IST — Running Weekly Trade Audit & Closed-Loop Discovery Pipeline.")
+            run_full_trade_audit()
+            feed_missed_winners_to_discovery_lab()
+        except Exception as _ex_wk:
+            logger.error("Friday Weekly Trade Audit execution failed: %s", _ex_wk)
 
     # Dispatch Telegram summary
     if is_telegram_configured() and reviews_generated:
