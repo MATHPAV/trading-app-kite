@@ -153,8 +153,14 @@ def _build_line_data(df: pd.DataFrame, series: pd.Series) -> list[dict]:
 
 
 def _render_chart(symbol: str, df: pd.DataFrame, indicators: dict, timeframe: str):
-    """Render price + RSI chart using streamlit-lightweight-charts."""
-    from streamlit_lightweight_charts import renderLightweightCharts
+    """Render price + RSI chart using streamlit-lightweight-charts with fallback to Plotly/Streamlit."""
+    try:
+        from streamlit_lightweight_charts import renderLightweightCharts
+    except ImportError:
+        st.warning("⚠️ `streamlit-lightweight-charts` package is loading. Displaying native price chart...")
+        if "close" in df.columns and "date" in df.columns:
+            st.line_chart(df.set_index("date")[["close"]], use_container_width=True)
+        return
 
     candle_data = _build_candlestick_data(df)
     volume_data = _build_volume_data(df)
