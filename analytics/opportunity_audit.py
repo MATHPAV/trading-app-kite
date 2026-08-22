@@ -22,7 +22,13 @@ DB_PATH = Path(__file__).parent.parent / "journal" / "trading_journal.db"
 
 
 def init_audit_tables():
-    """Ensure trade_audit_records table exists in SQLite database."""
+    """Ensure all required tables (trades, weekly_post_mortems, trade_audit_records) exist in SQLite database."""
+    try:
+        from journal.journal_db import init_db
+        init_db()
+    except Exception:
+        pass
+
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute("""
@@ -44,6 +50,22 @@ def init_audit_tables():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS weekly_post_mortems (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            analysis_date TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            original_verdict TEXT,
+            pattern TEXT,
+            primary_driver TEXT,
+            external_shock_flag INTEGER DEFAULT 0,
+            shock_description TEXT,
+            indicator_behavior_summary TEXT,
+            outcome_verdict TEXT,
+            key_learnings TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
     conn.commit()
     conn.close()
 
@@ -62,6 +84,7 @@ def analyze_missed_winners(conn: Optional[sqlite3.Connection] = None) -> List[Di
     Find candidate stocks recommended by the tool (scanned setups / post-mortems)
     that reached T1/T2 targets (+8% to +25%) but were NOT taken in trades table.
     """
+    init_audit_tables()
     close_conn = False
     if conn is None:
         conn = sqlite3.connect(DB_PATH)
@@ -71,16 +94,23 @@ def analyze_missed_winners(conn: Optional[sqlite3.Connection] = None) -> List[Di
     try:
         # Fetch all executed trade symbols to know what user took
         executed_symbols = set()
-        for r in conn.execute("SELECT DISTINCT symbol FROM trades").fetchall():
-            executed_symbols.add(str(r["symbol"]).upper().strip())
+        try:
+            for r in conn.execute("SELECT DISTINCT symbol FROM trades").fetchall():
+                executed_symbols.add(str(r["symbol"]).upper().strip())
+        except Exception:
+            pass
 
         # Fetch candidates from weekly_post_mortems that met T1/T2 targets
-        pm_rows = conn.execute("""
-            SELECT symbol, pattern, outcome_verdict, created_at
-            FROM weekly_post_mortems
-            WHERE outcome_verdict IN ('T1_MET', 'T2_MET', 'PASSED') OR outcome_verdict IS NULL
-            ORDER BY id DESC
-        """).fetchall()
+        pm_rows = []
+        try:
+            pm_rows = conn.execute("""
+                SELECT symbol, pattern, outcome_verdict, created_at
+                FROM weekly_post_mortems
+                WHERE outcome_verdict IN ('T1_MET', 'T2_MET', 'PASSED') OR outcome_verdict IS NULL
+                ORDER BY id DESC
+            """).fetchall()
+        except Exception:
+            pass
 
         missed_winners = []
         for r in pm_rows:
@@ -130,6 +160,7 @@ def analyze_opposite_trades(conn: Optional[sqlite3.Connection] = None) -> List[D
     the tool's recommendation (e.g. bought when tool rejected or gave WAIT).
     Provides in-depth root cause analysis explaining WHY.
     """
+    init_audit_tables()
     close_conn = False
     if conn is None:
         conn = sqlite3.connect(DB_PATH)
