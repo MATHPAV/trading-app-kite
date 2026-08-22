@@ -259,9 +259,18 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
 
 
 def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
-    """Get a connection to the SQLite database."""
+    """Get a connection to the SQLite database. Auto-seeds from seed_trading_journal.db if main DB is empty."""
     path = db_path or _get_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+
+    seed_path = path.parent / "seed_trading_journal.db"
+    if not path.exists() and seed_path.exists():
+        import shutil
+        try:
+            shutil.copyfile(seed_path, path)
+        except Exception:
+            pass
+
     conn = sqlite3.connect(str(path), timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute(_CREATE_TABLE_SQL)
@@ -272,6 +281,19 @@ def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     conn.execute(_CREATE_TRADE_AUDIT_RECORDS_TABLE_SQL)
     conn.execute(_CREATE_POSITION_REVIEWS_TABLE_SQL)
     conn.commit()
+
+    # Auto-seed if database tables are empty
+    try:
+        trade_cnt = conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+        if trade_cnt == 0 and seed_path.exists() and path != seed_path:
+            conn.close()
+            import shutil
+            shutil.copyfile(seed_path, path)
+            conn = sqlite3.connect(str(path), timeout=30.0)
+            conn.row_factory = sqlite3.Row
+    except Exception:
+        pass
+
     _migrate_db(conn)
     return conn
 

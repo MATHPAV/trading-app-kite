@@ -4,6 +4,7 @@ __pycache__/
 venv/
 .venv/
 *.db
+!journal/seed_trading_journal.db
 *.csv
 daily_scans/
 logs/
