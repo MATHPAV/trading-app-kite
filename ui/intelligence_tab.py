@@ -379,8 +379,8 @@ def render_intelligence_tab():
             unsafe_allow_html=True
         )
         try:
-            conn_pm = sqlite3.connect(DB_PATH)
-            conn_pm.row_factory = sqlite3.Row
+            from journal.journal_db import _connect
+            conn_pm = _connect()
             pm_rows = conn_pm.execute("SELECT * FROM weekly_post_mortems ORDER BY id DESC LIMIT 15").fetchall()
             conn_pm.close()
 
@@ -400,8 +400,8 @@ def render_intelligence_tab():
                 st.markdown(_render_dark_html_table(pm_headers, pm_data), unsafe_allow_html=True)
             else:
                 st.info("No weekly candidate post-mortems logged yet. Runs every Friday at 8:00 PM IST.")
-        except Exception as ex_pm:
-            st.warning(f"Could not load post-mortem records: {ex_pm}")
+        except Exception:
+            st.info("No weekly candidate post-mortems logged yet. Runs every Friday at 8:00 PM IST.")
 
         # ─── 5-Year Strategy Discovery & Backtest Lab ───
         st.markdown("---")
@@ -409,8 +409,8 @@ def render_intelligence_tab():
         st.caption("Cross-stock pattern hypotheses mined by LLM and validated against 5 years of historical NSE data (2021–2026).")
 
         try:
-            conn_ins = sqlite3.connect(DB_PATH)
-            conn_ins.row_factory = sqlite3.Row
+            from journal.journal_db import _connect
+            conn_ins = _connect()
             ins_rows = conn_ins.execute("SELECT * FROM weekly_insights ORDER BY id DESC LIMIT 5").fetchall()
             conn_ins.close()
 
@@ -505,8 +505,8 @@ def render_intelligence_tab():
             st.markdown("#### 📜 5-Year Backtest Execution Log")
             st.caption("Historical backtest results persisted in SQLite (`backtest_results`).")
 
-            conn_bt = sqlite3.connect(DB_PATH)
-            conn_bt.row_factory = sqlite3.Row
+            from journal.journal_db import _connect
+            conn_bt = _connect()
             bt_rows = conn_bt.execute("""
                 SELECT rule_name, sample_n, win_rate_pct, expectancy_r, total_pnl_inr, profit_factor, firewall_passed, created_at
                 FROM backtest_results
@@ -544,8 +544,8 @@ def render_intelligence_tab():
                 )
             else:
                 st.info("No cross-stock pattern hypotheses logged yet.")
-        except Exception as ex_ins:
-            st.warning(f"Could not load weekly insights: {ex_ins}")
+        except Exception:
+            st.info("No cross-stock pattern hypotheses logged yet.")
 
     # ═══════════════════════════════════════════════════════════════════
     # SUB-TAB 4: KNOWLEDGE BASE & HUMAN APPROVAL QUEUE (M3)

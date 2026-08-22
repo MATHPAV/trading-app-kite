@@ -159,6 +159,30 @@ CREATE TABLE IF NOT EXISTS position_reviews (
 );
 """
 
+_CREATE_BACKTEST_RESULTS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS backtest_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_name TEXT NOT NULL,
+    sample_n INTEGER,
+    win_rate_pct REAL,
+    expectancy_r REAL,
+    profit_factor REAL,
+    total_pnl_inr REAL,
+    firewall_passed INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_WEEKLY_INSIGHTS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS weekly_insights (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    week_date TEXT NOT NULL,
+    insight_type TEXT,
+    insight_text TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
 
 def _get_db_path() -> Path:
     """Return the database path (allows override for testing)."""
@@ -280,6 +304,8 @@ def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     conn.execute(_CREATE_WEEKLY_POST_MORTEMS_TABLE_SQL)
     conn.execute(_CREATE_TRADE_AUDIT_RECORDS_TABLE_SQL)
     conn.execute(_CREATE_POSITION_REVIEWS_TABLE_SQL)
+    conn.execute(_CREATE_BACKTEST_RESULTS_TABLE_SQL)
+    conn.execute(_CREATE_WEEKLY_INSIGHTS_TABLE_SQL)
     conn.commit()
 
     # Auto-seed if database tables are empty
