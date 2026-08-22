@@ -44,6 +44,35 @@ logging.basicConfig(
 
 
 # ---------------------------------------------------------------------------
+# Security & Authentication
+# ---------------------------------------------------------------------------
+APP_PASSWORD = os.getenv("APP_PASSWORD", "tradeai2026").strip()
+
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+
+def render_login_screen():
+    st.markdown("""
+    <div style='max-width:460px;margin:60px auto 20px auto;background:#111b24;border:1px solid #253340;border-radius:12px;padding:32px;box-shadow:0 8px 32px rgba(0,0,0,0.5);text-align:center;'>
+        <div style='font-family:Outfit,sans-serif;font-size:2.2rem;font-weight:700;color:#ffffff;margin-bottom:6px;'>Trade<span style='color:#7ee081;'>AI</span> <span style='font-size:1rem;color:#cbd5e1;'>v4.0</span></div>
+        <div style='color:#cbd5e1;font-size:0.88rem;margin-bottom:24px;line-height:1.5;'>Institutional Trading Terminal & AI Strategy Analytics</div>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    col1, col2, col3 = st.columns([1, 2, 1])
+    with col2:
+        pwd_input = st.text_input("Enter Passcode to Access Terminal", type="password", key="login_pwd")
+        if st.button("🔓 Unlock Terminal", type="primary", use_container_width=True):
+            if pwd_input == APP_PASSWORD:
+                st.session_state.authenticated = True
+                st.success("✅ Access Granted! Loading terminal...")
+                _time.sleep(0.5)
+                st.rerun()
+            else:
+                st.error("❌ Invalid Passcode. Access Denied.")
+        st.caption("🔒 Protected System · Unauthorized Access Strictly Prohibited")
+
+# ---------------------------------------------------------------------------
 # Page config
 # ---------------------------------------------------------------------------
 
@@ -53,6 +82,10 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed",
 )
+
+if not st.session_state.authenticated:
+    render_login_screen()
+    st.stop()
 
 # ---------------------------------------------------------------------------
 # CSS — Dark trading terminal matching the reference design
@@ -382,6 +415,7 @@ tab_labels = [
     "Journal",
     "Reports",
     "🔬 Intelligence",
+    "🔑 Session",
 ]
 
 tabs = st.tabs(tab_labels)
@@ -429,6 +463,67 @@ with tabs[6]:
 with tabs[7]:
     from ui.intelligence_tab import render_intelligence_tab
     render_intelligence_tab()
+
+with tabs[8]:
+    st.markdown("### 🔑 Zerodha Morning Token Manager & Security")
+    st.caption("Authenticate your daily Zerodha Kite session in 1 click without editing cloud settings or code.")
+    
+    col_a, col_b = st.columns([1, 1])
+    with col_a:
+        st.markdown(
+            f"<div class='glass-card' style='border:1px solid #253340;'>"
+            f"<h4 style='margin-top:0;color:#ffffff;'>Live Session Status</h4>"
+            f"<p style='color:#cbd5e1;'><b>Kite Connection:</b> <span style='color:{kite_color};font-weight:700;'>{kite_status.upper()}</span></p>"
+            f"<p style='color:#cbd5e1;'><b>API Key:</b> <code style='color:#7ee081;'>{os.getenv('KITE_API_KEY', 'Not Set')[:6]}...</code></p>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+        api_key = os.getenv("KITE_API_KEY", "").strip()
+        login_url = f"https://kite.zerodha.com/connect/login?v=3&api_key={api_key}"
+        st.markdown(f"👉 **Step 1:** [Click here to Login & Get Zerodha Request Token]({login_url})")
+
+    with col_b:
+        req_token_input = st.text_input("Step 2: Paste Request Token (from Zerodha redirect URL)", type="password", key="token_input_field")
+        if st.button("⚡ Connect Morning Zerodha Session", type="primary", use_container_width=True):
+            if not req_token_input:
+                st.error("Please paste the Request Token.")
+            else:
+                try:
+                    import hashlib, requests
+                    api_key = os.getenv("KITE_API_KEY", "").strip()
+                    api_secret = os.getenv("KITE_API_SECRET", "").strip()
+                    checksum = hashlib.sha256(f"{api_key}{req_token_input.strip()}{api_secret}".encode()).hexdigest()
+                    resp = requests.post(
+                        "https://api.kite.trade/session/token",
+                        data={"api_key": api_key, "request_token": req_token_input.strip(), "checksum": checksum}
+                    ).json()
+                    
+                    if resp.get("status") == "success":
+                        new_token = resp["data"]["access_token"]
+                        os.environ["KITE_ACCESS_TOKEN"] = new_token
+                        st.session_state["kite_access_token"] = new_token
+                        # Update .env file
+                        env_path = Path(__file__).parent.parent / ".env"
+                        if env_path.exists():
+                            lines = env_path.read_text(encoding="utf-8").splitlines()
+                            new_lines = []
+                            found = False
+                            for line in lines:
+                                if line.startswith("KITE_ACCESS_TOKEN="):
+                                    new_lines.append(f"KITE_ACCESS_TOKEN={new_token}")
+                                    found = True
+                                else:
+                                    new_lines.append(line)
+                            if not found:
+                                new_lines.append(f"KITE_ACCESS_TOKEN={new_token}")
+                            env_path.write_text("\n".join(new_lines), encoding="utf-8")
+                        st.success("✅ Zerodha Authenticated Successfully! Kite Stream Live.")
+                        _time.sleep(1)
+                        st.rerun()
+                    else:
+                        st.error(f"❌ Zerodha Error: {resp.get('message', 'Invalid request token')}")
+                except Exception as ex_t:
+                    st.error(f"❌ Authentication Failed: {ex_t}")
 
 # ---------------------------------------------------------------------------
 # Auto-refresh every 30 seconds during market hours (9:15 AM - 3:30 PM)
