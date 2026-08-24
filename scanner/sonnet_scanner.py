@@ -202,24 +202,20 @@ def deep_dive(
     system_content = messages[0]["content"]
     user_content = messages[1]["content"]
 
-    anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
     openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
 
     raw_text = ""
     cost = 0.0
     last_error = None
-    chosen_model = os.getenv("SONNET_MODEL", "claude-sonnet-5")
+    chosen_model = "openai/gpt-oss-120b"
 
-    # 1. Try provided client or Direct Anthropic API (unless credits are exhausted)
-    if (client is not None or (anthropic_key and not _ANTHROPIC_CREDIT_EXHAUSTED)):
+    # Support passed mock client for unit test suites
+    if client is not None:
         try:
-            import anthropic
-            if client is None:
-                client = anthropic.Anthropic(api_key=anthropic_key, timeout=120.0)
-            
-            logger.info("%s: Executing Stage 2 Analysis deep-dive via Anthropic API (%s, temp=0)...", symbol, chosen_model)
+            logger.info("%s: Executing Stage 2 Analysis deep-dive via provided client...", symbol)
             response = client.messages.create(
-                model=chosen_model,
+                model="claude-sonnet-5",
                 temperature=0.0,
                 max_tokens=SONNET_MAX_TOKENS,
                 system=system_content,
@@ -241,54 +237,13 @@ def deep_dive(
                         except Exception:
                             pass
                 raw_text = "".join(raw_text_blocks)
-            
-            usage_obj = getattr(response, "usage", None)
-            input_tokens = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
-            output_tokens = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
-            cost = (input_tokens * 3.0 + output_tokens * 15.0) / 1_000_000.0
+            chosen_model = "provided-client"
+            cost = 0.0
         except Exception as exc:
             last_error = exc
-            if "credit balance" in str(exc).lower():
-                _ANTHROPIC_CREDIT_EXHAUSTED = True
-                logger.warning("%s: Anthropic API credit exhausted -> Fast failover to OpenRouter/Groq", symbol)
-            else:
-                logger.warning("%s: Anthropic API call error (%s) — checking OpenRouter fallback...", symbol, exc)
+            logger.warning("%s: Provided client call error (%s)", symbol, exc)
 
-    # 2. Try OpenRouter fallback if Direct Anthropic API failed or key missing
-    if not raw_text and openrouter_key:
-        try:
-            import requests
-            or_model = "anthropic/claude-sonnet-5"
-            logger.info("%s: Executing Stage 2 Analysis deep-dive via OpenRouter (%s, temp=0)...", symbol, or_model)
-            headers = {
-                "Authorization": f"Bearer {openrouter_key}",
-                "Content-Type": "application/json",
-            }
-            payload_or = {
-                "model": or_model,
-                "temperature": 0.0,
-                "seed": 42,
-                "max_tokens": SONNET_MAX_TOKENS,
-                "messages": [
-                    {"role": "system", "content": system_content},
-                    {"role": "user", "content": user_content},
-                ]
-            }
-            r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload_or, timeout=120.0)
-            if r.status_code == 200:
-                res_json = r.json()
-                raw_text = res_json["choices"][0]["message"]["content"]
-                chosen_model = f"{or_model} (OpenRouter)"
-                cost = 0.003
-            else:
-                last_error = ValueError(f"OpenRouter status {r.status_code}: {r.text[:200]}")
-                logger.warning("%s: OpenRouter error (%s)", symbol, last_error)
-        except Exception as or_exc:
-            last_error = or_exc
-            logger.warning("%s: OpenRouter fallback error (%s)", symbol, or_exc)
-
-    # 3. Try Groq (openai/gpt-oss-120b) fallback if Sonnet (Anthropic & OpenRouter) gave no result
-    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    # 1. FIRST OPTION: Groq (openai/gpt-oss-120b)
     if not raw_text and groq_key:
         try:
             import groq
@@ -308,11 +263,43 @@ def deep_dive(
             )
             if g_response.choices and g_response.choices[0].message.content:
                 raw_text = g_response.choices[0].message.content
-                chosen_model = f"{groq_model} (Groq Alternative)"
+                chosen_model = f"{groq_model} (Groq)"
                 cost = 0.0
         except Exception as groq_exc:
             last_error = groq_exc
-            logger.warning("%s: Groq (GPT-OSS) fallback error (%s)", symbol, groq_exc)
+            logger.warning("%s: Groq (GPT-OSS 120B) error (%s) — checking OpenRouter fallback...", symbol, groq_exc)
+
+    # 2. SECOND OPTION (FALLBACK): OpenRouter (anthropic/claude-sonnet-5)
+    if not raw_text and openrouter_key:
+        try:
+            import requests
+            or_model = "anthropic/claude-sonnet-5"
+            logger.info("%s: Executing Stage 2 Analysis deep-dive via OpenRouter (%s, temp=0)...", symbol, or_model)
+            headers = {
+                "Authorization": f"Bearer {openrouter_key}",
+                "Content-Type": "application/json",
+            }
+            payload_or = {
+                "model": or_model,
+                "temperature": 0.0,
+                "max_tokens": SONNET_MAX_TOKENS,
+                "messages": [
+                    {"role": "system", "content": system_content},
+                    {"role": "user", "content": user_content},
+                ]
+            }
+            r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload_or, timeout=120.0)
+            if r.status_code == 200:
+                res_json = r.json()
+                raw_text = res_json["choices"][0]["message"]["content"]
+                chosen_model = f"{or_model} (OpenRouter)"
+                cost = 0.003
+            else:
+                last_error = ValueError(f"OpenRouter status {r.status_code}: {r.text[:200]}")
+                logger.warning("%s: OpenRouter error (%s)", symbol, last_error)
+        except Exception as or_exc:
+            last_error = or_exc
+            logger.warning("%s: OpenRouter fallback error (%s)", symbol, or_exc)
 
     if not raw_text:
         raise ValueError(f"Failed to generate deep-dive analysis for {symbol}: {last_error}")
