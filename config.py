@@ -31,7 +31,7 @@ PARALLEL_WORKERS: int = int(os.getenv("PARALLEL_WORKERS", "3"))
 # Scanner thresholds
 # ------------------------------------------------------------------
 # Default confidence threshold for Sonnet verdicts (1-10 scale)
-SCANNER_THRESHOLD: int = int(os.getenv("SCANNER_THRESHOLD", "5"))
+SCANNER_THRESHOLD: int = int(os.getenv("SCANNER_THRESHOLD", "7"))
 
 # Number of stocks to process in test mode
 TEST_MODE_STOCK_COUNT: int = int(os.getenv("TEST_MODE_STOCK_COUNT", "5"))
