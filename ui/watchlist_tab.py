@@ -608,6 +608,19 @@ def render_act_tab():
     from datetime import date, timedelta
     import json
 
+    def _is_genuine_ai(sdata: dict) -> bool:
+        if not isinstance(sdata, dict) or "error" in sdata:
+            return False
+        if sdata.get("model_id") == "deterministic-engine":
+            return False
+        ev = sdata.get("evidence", {})
+        if isinstance(ev, dict) and ev.get("llm_fallback"):
+            return False
+        thesis = str(sdata.get("thesis") or sdata.get("summary") or "").strip()
+        if "Technical setup via Code Scorer" in thesis or not thesis or thesis in ("None", "NO THESIS", "—"):
+            return False
+        return True
+
     sonnet_results = {}
     seen = set()
 
@@ -615,7 +628,7 @@ def render_act_tab():
     live_sonnet = st.session_state.get("sonnet_results", {})
     if isinstance(live_sonnet, dict):
         for sym, sdata in live_sonnet.items():
-            if not isinstance(sdata, dict):
+            if not isinstance(sdata, dict) or not _is_genuine_ai(sdata):
                 continue
             v = str(sdata.get("verdict", "WATCH")).strip().upper()
             if v in ("SKIP", "REJECT", "NONE"):
@@ -625,7 +638,7 @@ def render_act_tab():
             item["symbol"] = sym
             item["score"] = float(sdata.get("score") or sdata.get("conviction") or sdata.get("code_score") or 7.0)
             item["verdict"] = "TAKE TRADE" if v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY") else "WATCH"
-            item["summary"] = str(sdata.get("thesis") or sdata.get("summary") or "Technical setup verified via Secondary AI Scanner.").strip()
+            item["summary"] = str(sdata.get("thesis") or sdata.get("summary") or "").strip()
             item["scan_date"] = date.today().isoformat()
             item["created_at"] = "Live Session"
             item["days_ago"] = 0
@@ -652,7 +665,7 @@ def render_act_tab():
             continue
         try:
             sonnet_data = json.loads(r["sonnet_result"]) if isinstance(r["sonnet_result"], str) else r["sonnet_result"]
-            if not isinstance(sonnet_data, dict) or "error" in sonnet_data:
+            if not isinstance(sonnet_data, dict) or not _is_genuine_ai(sonnet_data):
                 continue
 
             raw_v = str(sonnet_data.get("verdict") or r["haiku_verdict"] or "").strip().upper()
@@ -664,7 +677,7 @@ def render_act_tab():
             item["symbol"] = sym
             item["score"] = float(sonnet_data.get("score") or sonnet_data.get("conviction") or r["haiku_score"] or 7.0)
             item["verdict"] = "TAKE TRADE" if raw_v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY") else "WATCH"
-            thesis_val = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or r["haiku_pattern"] or "Setup Verified").strip()
+            thesis_val = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or "").strip()
             item["summary"] = thesis_val
             item["scan_date"] = r["scan_date"]
             item["created_at"] = r["created_at"]
@@ -675,7 +688,7 @@ def render_act_tab():
         except Exception:
             pass
 
-    st.caption(f"DB & Live Session: {len(sonnet_results)} genuine recommendations loaded")
+    st.caption(f"DB & Live Session: {len(sonnet_results)} genuine AI-analyzed recommendations loaded")
 
     # Filter chips
     act_filter = st.radio(
