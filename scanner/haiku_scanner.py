@@ -231,7 +231,30 @@ def scan_single(
     model_used = ""
     raw_text = None
 
-    if _is_groq_available():
+    if client is not None:
+        try:
+            response = client.messages.create(
+                model=HAIKU_MODEL,
+                temperature=0,
+                max_tokens=2000,
+                system=system_text,
+                messages=[{"role": "user", "content": user_content}],
+            )
+
+            raw_text = response.content[0].text if hasattr(response, "content") and response.content else ""
+            model_used = HAIKU_MODEL
+
+            usage = getattr(response, "usage", None)
+            if usage:
+                input_tokens = getattr(usage, "input_tokens", 0)
+                output_tokens = getattr(usage, "output_tokens", 0)
+                cache_read = getattr(usage, "cache_read_input_tokens", 0)
+                cache_write = getattr(usage, "cache_creation_input_tokens", 0)
+        except Exception as client_exc:
+            logger.warning("%s: Passed client failed (%s) — checking fallbacks", symbol, client_exc)
+            raw_text = None
+
+    if raw_text is None and _is_groq_available():
         # ─── GROQ PATH (primary — free/cheap) ───
         try:
             from groq import Groq
@@ -318,8 +341,8 @@ def scan_single(
         if not retry_success:
             cs = stock_data.get("_code_score", {})
             cs_score = cs.get("total_score", 0)
-            cs_verdict = cs.get("verdict", "SONNET_REVIEW" if cs_score >= 5 else "SKIP")
-            logger.warning("%s: JSON parse failed: %s | Preserved Code Scorer (%s, %s)", symbol, exc, cs_score, cs_verdict)
+            cs_verdict = "SKIP"
+            logger.warning("%s: JSON parse failed: %s | Quarantined to SKIP", symbol, exc)
             result = {
                 "symbol": symbol,
                 "score": cs_score,

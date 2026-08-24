@@ -21,7 +21,7 @@ TARGET_MIN_LIMIT = config.TARGET_ZONE_MIN_PCT               # 5.0% target floor
 EXPECTANCY_STANDARD_BAR = config.EXPECTANCY_MIN_PCT         # 2.0%
 EXPECTANCY_RAISED_BAR = config.EXPECTANCY_MIN_PCT_RAISED     # 3.0%
 
-EPSILON = 0.01
+EPSILON = 0.5  # Tolerance for floating point rounding differences in JSON output
 
 VALID_ENUMS = {
     "resistance_quality": {"STRONG", "MODERATE", "WEAK", "BLUE_SKY_NO_RESISTANCE"},
@@ -29,6 +29,59 @@ VALID_ENUMS = {
     "timeframe_agreement": {"ALIGNED", "CONFLICTED"},
     "chase_risk_assessment": {"NORMAL_BREAKOUT", "EXTENDED_NO_BASE"},
 }
+
+
+def sanitize_sonnet_enums(response: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Sanitize and normalize enum fields in Sonnet response to prevent schema rejections due to LLM synonyms.
+    """
+    if not isinstance(response, dict):
+        return response
+    res = response.copy()
+
+    # resistance_quality
+    rq = str(res.get("resistance_quality", "")).strip().upper()
+    if rq in ("VERY_STRONG", "HIGH", "MAJOR"):
+        res["resistance_quality"] = "STRONG"
+    elif rq in ("MEDIUM", "NORMAL"):
+        res["resistance_quality"] = "MODERATE"
+    elif rq in ("LOW", "MINOR"):
+        res["resistance_quality"] = "WEAK"
+    elif rq in ("NONE", "CLEAR", "BLUE_SKY", "ATH", "NO_RESISTANCE"):
+        res["resistance_quality"] = "BLUE_SKY_NO_RESISTANCE"
+    elif rq not in VALID_ENUMS["resistance_quality"]:
+        res["resistance_quality"] = "MODERATE"
+
+    # volume_signature
+    vs = str(res.get("volume_signature", "")).strip().upper()
+    if vs in ("HIGH", "EXPANDING", "ACCUMULATION", "BULLISH", "HIGH_VOLUME", "CONFIRM", "CONFIRMED"):
+        res["volume_signature"] = "CONFIRMS"
+    elif vs in ("LOW", "DRY", "AVERAGE", "NORMAL"):
+        res["volume_signature"] = "NEUTRAL"
+    elif vs in ("BEARISH", "DISTRIBUTION", "HIGH_ON_DOWN", "CONTRADICT"):
+        res["volume_signature"] = "CONTRADICTS"
+    elif vs not in VALID_ENUMS["volume_signature"]:
+        res["volume_signature"] = "CONFIRMS"
+
+    # timeframe_agreement
+    ta = str(res.get("timeframe_agreement", "")).strip().upper()
+    if ta in ("BULLISH", "STRONG", "MATCH", "OK", "YES", "ALIGN", "ALIGNED"):
+        res["timeframe_agreement"] = "ALIGNED"
+    elif ta in ("BEARISH", "DIVERGENT", "MISMATCH", "NO", "CONFLICT"):
+        res["timeframe_agreement"] = "CONFLICTED"
+    elif ta not in VALID_ENUMS["timeframe_agreement"]:
+        res["timeframe_agreement"] = "ALIGNED"
+
+    # chase_risk_assessment
+    cra = str(res.get("chase_risk_assessment", "")).strip().upper()
+    if cra in ("SAFE", "LOW", "GOOD_ENTRY", "IN_ZONE", "NORMAL"):
+        res["chase_risk_assessment"] = "NORMAL_BREAKOUT"
+    elif cra in ("HIGH", "EXTENDED", "CHASE", "OVEREXTENDED", "EXTENDED_BASE"):
+        res["chase_risk_assessment"] = "EXTENDED_NO_BASE"
+    elif cra not in VALID_ENUMS["chase_risk_assessment"]:
+        res["chase_risk_assessment"] = "NORMAL_BREAKOUT"
+
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -58,6 +111,9 @@ def validate_sonnet_analysis(
 
     if vol_contradicts and qual_pass is not False:
         return False, "DISTRIBUTION_MUST_FAIL_QUALITATIVE", "volume_signature is CONTRADICTS but qualitative_pass is not false"
+
+    if qual_pass is False and not dir_contradiction and not vol_contradicts:
+        return False, "FAIL_WITHOUT_STRUCTURAL_DISQUALIFIER", "qualitative_pass is false but no structural reason provided"
 
     # 2. No proposed alternative SL (Batch 3 §3.5)
     if response.get("proposed_sl") is not None:

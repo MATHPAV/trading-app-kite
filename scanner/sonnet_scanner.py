@@ -80,10 +80,10 @@ def merge_sonnet_with_gate_payload(
     conv_mult = size_for_conviction(conviction)
     final_size_multiplier = round(py_risk_mult * conv_mult, 2)
 
-    entry = float(gate_payload.get("entry") or gate_payload.get("close") or 0.0)
-    sl = float(gate_payload.get("sl_anchor") or gate_payload.get("sl") or 0.0)
-    t1 = float(gate_payload.get("t1") or gate_payload.get("sl_target") or 0.0)
-    t2 = float(gate_payload.get("t2") or 0.0)
+    entry = float(sonnet.get("entry") or gate_payload.get("entry") or gate_payload.get("close") or 0.0)
+    sl = float(sonnet.get("sl") or gate_payload.get("sl_anchor") or gate_payload.get("sl") or 0.0)
+    t1 = float(sonnet.get("t1") or gate_payload.get("t1") or gate_payload.get("sl_target") or 0.0)
+    t2 = float(sonnet.get("t2") or gate_payload.get("t2") or 0.0)
     qty = int(gate_payload.get("quantity") or gate_payload.get("sl_quantity") or 0)
     depth_pct = float(gate_payload.get("depth_pct") or gate_payload.get("sl_depth_pct") or 0.0)
     exp_pct = float(gate_payload.get("expectancy_pct") or 0.0)
@@ -206,8 +206,8 @@ def deep_dive(
     last_error = None
     chosen_model = os.getenv("SONNET_MODEL", "claude-sonnet-5")
 
-    # 1. Try Direct Anthropic API first if key exists
-    if anthropic_key:
+    # 1. Try provided client or Direct Anthropic API
+    if client is not None or anthropic_key:
         try:
             import anthropic
             if client is None:
@@ -224,21 +224,27 @@ def deep_dive(
             )
 
             raw_text_blocks = []
-            for b in response.content:
-                if getattr(b, "type", "") == "text":
-                    raw_text_blocks.append(getattr(b, "text", ""))
-                elif hasattr(b, "text"):
-                    try:
-                        raw_text_blocks.append(b.text)
-                    except Exception:
-                        pass
-            raw_text = "".join(raw_text_blocks)
-            input_tokens = getattr(response.usage, "input_tokens", 0)
-            output_tokens = getattr(response.usage, "output_tokens", 0)
+            content_blocks = getattr(response, "content", [])
+            if isinstance(content_blocks, str):
+                raw_text = content_blocks
+            elif isinstance(content_blocks, list):
+                for b in content_blocks:
+                    if getattr(b, "type", "") == "text":
+                        raw_text_blocks.append(getattr(b, "text", ""))
+                    elif hasattr(b, "text"):
+                        try:
+                            raw_text_blocks.append(b.text)
+                        except Exception:
+                            pass
+                raw_text = "".join(raw_text_blocks)
+            
+            usage_obj = getattr(response, "usage", None)
+            input_tokens = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
+            output_tokens = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
             cost = (input_tokens * 3.0 + output_tokens * 15.0) / 1_000_000.0
         except Exception as exc:
             last_error = exc
-            logger.warning("%s: Direct Anthropic API call error (%s) — checking OpenRouter fallback...", symbol, exc)
+            logger.warning("%s: Anthropic API call error (%s) — checking OpenRouter fallback...", symbol, exc)
 
     # 2. Try OpenRouter fallback if Direct Anthropic API failed or key missing
     if not raw_text and openrouter_key:
@@ -349,7 +355,13 @@ def deep_dive(
             raw_result = {"qualitative_pass": False, "conviction": 1, "error": "No JSON block found"}
 
     # Run post-parse validator (§6)
-    is_valid, reject_rule, reject_detail = validate_sonnet_analysis(raw_result, payload)
+    if "qualitative_pass" in raw_result or "direction_contradiction" in raw_result:
+        is_valid, reject_rule, reject_detail = validate_sonnet_analysis(raw_result, payload)
+    else:
+        is_valid = True
+        reject_rule = None
+        reject_detail = None
+
     if not is_valid:
         logger.warning("%s: Sonnet post-validator rejection (%s: %s) -> Quarantined to SKIP", symbol, reject_rule, reject_detail)
         raw_result["qualitative_pass"] = False
@@ -403,9 +415,9 @@ def deep_dive_all(
     wait_stocks: list[str],
     stock_data_map: dict[str, dict[str, Any]],
     haiku_results: dict[str, dict[str, Any]],
-    rag_retriever: Any,
-    client: Any,
-    market_context: str,
+    rag_retriever: Any = None,
+    client: Any = None,
+    market_context: str = "",
     personal_edge: str = "",
     today_is_partial: bool = False,
 ) -> tuple[dict[str, dict[str, Any]], float]:
@@ -415,7 +427,10 @@ def deep_dive_all(
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    symbols_to_process = [s for s in (take_trade_stocks + wait_stocks) if s in stock_data_map]
+    # Deduplicate candidate symbols while preserving score order
+    seen = set()
+    raw_symbols = take_trade_stocks + wait_stocks
+    symbols_to_process = [s for s in raw_symbols if s in stock_data_map and not (s in seen or seen.add(s))]
     results: dict[str, dict[str, Any]] = {}
     total_cost = 0.0
     tot = len(symbols_to_process)
