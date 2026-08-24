@@ -199,32 +199,23 @@ def deep_dive(
     user_content = messages[1]["content"]
 
     anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
-    if not anthropic_key:
-        raise ValueError("ANTHROPIC_API_KEY is missing in environment (.env)")
-
-    import anthropic
-    if client is None:
-        client = anthropic.Anthropic(api_key=anthropic_key, timeout=120.0)
-
-    # Strictly use Claude Sonnet 5
-    candidate_models = [
-        os.getenv("SONNET_MODEL", "claude-sonnet-5"),
-    ]
+    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
 
     raw_text = ""
     cost = 0.0
     last_error = None
-    chosen_model = candidate_models[0]
+    chosen_model = os.getenv("SONNET_MODEL", "claude-sonnet-5")
 
-    # Deduplicate candidate models maintaining order
-    seen_models = set()
-    unique_candidates = [m for m in candidate_models if m and not (m in seen_models or seen_models.add(m))]
-
-    for sonnet_model in unique_candidates:
+    # 1. Try Direct Anthropic API first if key exists
+    if anthropic_key:
         try:
-            logger.info("%s: Executing Stage 2 Analysis deep-dive via Anthropic API (%s)...", symbol, sonnet_model)
+            import anthropic
+            if client is None:
+                client = anthropic.Anthropic(api_key=anthropic_key, timeout=120.0)
+            
+            logger.info("%s: Executing Stage 2 Analysis deep-dive via Anthropic API (%s)...", symbol, chosen_model)
             response = client.messages.create(
-                model=sonnet_model,
+                model=chosen_model,
                 max_tokens=SONNET_MAX_TOKENS,
                 system=system_content,
                 messages=[{"role": "user", "content": user_content}],
@@ -244,12 +235,40 @@ def deep_dive(
             input_tokens = getattr(response.usage, "input_tokens", 0)
             output_tokens = getattr(response.usage, "output_tokens", 0)
             cost = (input_tokens * 3.0 + output_tokens * 15.0) / 1_000_000.0
-            chosen_model = sonnet_model
-            if raw_text:
-                break
         except Exception as exc:
             last_error = exc
-            logger.warning("%s: Anthropic model '%s' error (%s)", symbol, sonnet_model, exc)
+            logger.warning("%s: Direct Anthropic API call error (%s) — checking OpenRouter fallback...", symbol, exc)
+
+    # 2. Try OpenRouter fallback if Direct Anthropic API failed or key missing
+    if not raw_text and openrouter_key:
+        try:
+            import requests
+            or_model = "anthropic/claude-sonnet-5"
+            logger.info("%s: Executing Stage 2 Analysis deep-dive via OpenRouter (%s)...", symbol, or_model)
+            headers = {
+                "Authorization": f"Bearer {openrouter_key}",
+                "Content-Type": "application/json",
+            }
+            payload_or = {
+                "model": or_model,
+                "max_tokens": SONNET_MAX_TOKENS,
+                "messages": [
+                    {"role": "system", "content": system_content},
+                    {"role": "user", "content": user_content},
+                ]
+            }
+            r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload_or, timeout=120.0)
+            if r.status_code == 200:
+                res_json = r.json()
+                raw_text = res_json["choices"][0]["message"]["content"]
+                chosen_model = f"{or_model} (OpenRouter)"
+                cost = 0.003
+            else:
+                last_error = ValueError(f"OpenRouter status {r.status_code}: {r.text[:200]}")
+                logger.warning("%s: OpenRouter error (%s)", symbol, last_error)
+        except Exception as or_exc:
+            last_error = or_exc
+            logger.warning("%s: OpenRouter fallback error (%s)", symbol, or_exc)
 
     if not raw_text:
         raise ValueError(f"Failed to generate Sonnet deep-dive analysis for {symbol}: {last_error}")
