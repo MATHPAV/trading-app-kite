@@ -524,7 +524,7 @@ def render_scanner():
                         candidates.append((sym, cs_score, data))
 
                     candidates.sort(key=lambda x: -x[1])
-                    stocks_for_groq = {sym: data for sym, score, data in candidates[:50]}
+                    stocks_for_groq = {sym: data for sym, score, data in candidates}
 
                     # Fallback: if no candidates passed, take top 10 scored stocks
                     if not stocks_for_groq and indicator_data:
@@ -594,9 +594,9 @@ def render_scanner():
                         all_candidates.sort(key=lambda x: -x[1])
                         qualified_sonnet_stocks = all_candidates[:10]
 
-                    # Sort by score descending and take up to 50 qualified candidates
+                    # Sort by score descending and take ALL qualified candidates
                     qualified_sonnet_stocks.sort(key=lambda x: -x[1])
-                    stocks_for_sonnet = [s for s, score in qualified_sonnet_stocks[:50]]
+                    stocks_for_sonnet = [s for s, score in qualified_sonnet_stocks]
 
                     if stocks_for_sonnet:
                         st.info(f"🎯 **{len(stocks_for_sonnet)}** High-Conviction Candidates (Score >= {haiku_threshold}) → Detailed AI Secondary Scanner")
