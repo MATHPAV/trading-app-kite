@@ -47,6 +47,18 @@ def render_live_monitor():
     # Open Positions
     # -----------------------------------------------------------------
 
+    handler = None
+    kite_authed = False
+    try:
+        from data.kite_handler import KiteHandler
+        handler = KiteHandler()
+        kite_authed = handler.is_authenticated()
+    except Exception:
+        kite_authed = False
+
+    if not kite_authed:
+        st.warning("⚠️ **Kite Access Token Expired:** Live market streaming is currently paused. Please refresh your session in the **🔑 Session** tab.")
+
     try:
         from journal.journal_db import get_open_trades
         open_trades = get_open_trades()
@@ -78,9 +90,7 @@ def render_live_monitor():
             # Try to get live price
             live_price = entry  # fallback
             try:
-                if st.session_state.get("monitoring"):
-                    from data.kite_handler import KiteHandler
-                    handler = KiteHandler()
+                if kite_authed:
                     quote = handler.get_quote(symbol)
                     live_price = quote["ltp"]
             except Exception:
@@ -174,11 +184,9 @@ def render_live_monitor():
 
             # Try live price
             live_price = entry
-            if st.session_state.get("monitoring") and is_market_open:
+            if kite_authed:
                 try:
-                    from data.kite_handler import KiteHandler
-                    h = KiteHandler()
-                    q = h.get_quote(symbol)
+                    q = handler.get_quote(symbol)
                     live_price = q["ltp"]
                 except Exception:
                     pass

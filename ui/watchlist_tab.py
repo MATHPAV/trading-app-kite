@@ -104,11 +104,16 @@ def render_watchlist():
 
     # Kite handler for live/closing prices & volume
     kite_handler = None
+    kite_authenticated = False
     try:
         from data.kite_handler import KiteHandler
         kite_handler = KiteHandler()
+        kite_authenticated = kite_handler.is_authenticated()
     except Exception:
-        pass
+        kite_authenticated = False
+
+    if not kite_authenticated:
+        st.warning("⚠️ **Kite Session Expired or Disconnected:** Real-time updates for open positions and watchlist items are currently disabled. Please go to the **🔑 Session** tab to connect today's Zerodha session in 1 click.")
 
     take_count = sum(1 for r in actionable.values() if r.get("verdict") == "TAKE TRADE")
     wait_count = sum(1 for r in actionable.values() if r.get("verdict") == "WAIT")

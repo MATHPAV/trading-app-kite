@@ -415,18 +415,27 @@ market_state_color = "#8ba39b" if "CLOSED" in market_state else "#7ee081"
 try:
     if kite_connected:
         nifty_q = handler.get_quote("NIFTY 50")
-        if nifty_q:
-            nifty_price = f"NIFTY {nifty_q.last_price:,.2f} ({nifty_q.change_pct:+.2f}%)"
-            nifty_chip_class = "chip-green" if nifty_q.change_pct >= 0 else "chip-red"
+        if nifty_q and "ltp" in nifty_q:
+            ltp = nifty_q["ltp"]
+            close = nifty_q.get("close") or ltp
+            chg = ((ltp - close) / close * 100) if close else 0.0
+            nifty_price = f"NIFTY {ltp:,.2f} ({chg:+.2f}%)"
+            nifty_chip_class = "chip-green" if chg >= 0 else "chip-red"
         
         bank_q = handler.get_quote("NIFTY BANK")
-        if bank_q:
-            banknifty_chip = f"BANKNIFTY {bank_q.last_price:,.2f} ({bank_q.change_pct:+.2f}%)"
-            banknifty_chip_class = "chip-green" if bank_q.change_pct >= 0 else "chip-red"
+        if bank_q and "ltp" in bank_q:
+            ltp = bank_q["ltp"]
+            close = bank_q.get("close") or ltp
+            chg = ((ltp - close) / close * 100) if close else 0.0
+            banknifty_chip = f"BANKNIFTY {ltp:,.2f} ({chg:+.2f}%)"
+            banknifty_chip_class = "chip-green" if chg >= 0 else "chip-red"
 
         vix_q = handler.get_quote("INDIA VIX")
-        if vix_q:
-            vix_display = f"VIX {vix_q.last_price:.2f} ({vix_q.change_pct:+.2f}%)"
+        if vix_q and "ltp" in vix_q:
+            ltp = vix_q["ltp"]
+            close = vix_q.get("close") or ltp
+            chg = ((ltp - close) / close * 100) if close else 0.0
+            vix_display = f"VIX {ltp:.2f} ({chg:+.2f}%)"
 except Exception:
     pass
 
@@ -535,12 +544,22 @@ with tabs[8]:
             else:
                 try:
                     import hashlib, requests
+                    from urllib.parse import urlparse, parse_qs
+
+                    raw_tok = req_token_input.strip()
+                    if "request_token=" in raw_tok:
+                        parsed_url = urlparse(raw_tok)
+                        query_params = parse_qs(parsed_url.query)
+                        token_candidate = query_params.get("request_token", [raw_tok])[0]
+                    else:
+                        token_candidate = raw_tok.split("&")[0].split("=")[-1].strip()
+
                     api_key = os.getenv("KITE_API_KEY", "").strip()
                     api_secret = os.getenv("KITE_API_SECRET", "").strip()
-                    checksum = hashlib.sha256(f"{api_key}{req_token_input.strip()}{api_secret}".encode()).hexdigest()
+                    checksum = hashlib.sha256(f"{api_key}{token_candidate}{api_secret}".encode()).hexdigest()
                     resp = requests.post(
                         "https://api.kite.trade/session/token",
-                        data={"api_key": api_key, "request_token": req_token_input.strip(), "checksum": checksum}
+                        data={"api_key": api_key, "request_token": token_candidate, "checksum": checksum}
                     ).json()
                     
                     if resp.get("status") == "success":

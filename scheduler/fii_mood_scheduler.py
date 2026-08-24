@@ -94,9 +94,11 @@ def main():
         try:
             from alerts.telegram_bot import send_message, is_configured
             if is_configured():
-                fii_cls = result.get("fii_result", {}).get("classification", "UNAVAILABLE")
-                mood_cls = result.get("mood_result", {}).get("composite_mood", "UNAVAILABLE")
-                pcr = result.get("mood_result", {}).get("pcr", "—")
+                fii_res = result.get("fii_result") or {}
+                mood_res = result.get("mood_result") or {}
+                fii_cls = fii_res.get("classification", "UNAVAILABLE")
+                mood_cls = mood_res.get("composite_mood", "UNAVAILABLE")
+                pcr = mood_res.get("pcr", "—")
 
                 msg = (
                     f"📊 <b>EOD Market Data — {datetime.now().strftime('%d %b %Y')}</b>\n\n"
@@ -105,13 +107,15 @@ def main():
                     f"<b>PCR:</b> {pcr}\n"
                 )
 
-                if result.get("mood_result"):
-                    m = result["mood_result"]
+                if mood_res:
                     msg += (
-                        f"<b>Support (Max Put OI):</b> {m.get('max_put_strike', '—')}\n"
-                        f"<b>Resistance (Max Call OI):</b> {m.get('max_call_strike', '—')}\n"
-                        f"<b>Max Pain:</b> {m.get('max_pain', '—')}\n"
+                        f"<b>Support (Max Put OI):</b> {mood_res.get('max_put_strike', '—')}\n"
+                        f"<b>Resistance (Max Call OI):</b> {mood_res.get('max_call_strike', '—')}\n"
+                        f"<b>Max Pain:</b> {mood_res.get('max_pain', '—')}\n"
                     )
+
+                if result.get("errors"):
+                    msg += f"\n⚠️ <i>Warnings: {', '.join(result['errors'])}</i>"
 
                 send_message(msg)
                 logger.info("Telegram notification sent")
