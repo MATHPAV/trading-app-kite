@@ -259,24 +259,9 @@ def render_scanner():
 
                     client = anthropic.Anthropic(api_key=anthropic_key, timeout=30.0) if anthropic_key else None
 
-                    # ─── DEDUP: Check scan history (7-day cache) ───
-                    # Skip dedup in test mode — always scan fresh
-                    symbols_to_scan = []
+                    # ─── ALWAYS SCAN FRESH FOR ALL CANDIDATES ───
+                    symbols_to_scan = list(stock_data_map.keys())
                     cached_results = {}
-                    if not is_test_mode:
-                        for sym in stock_data_map.keys():
-                            rescan_flag, cached_info = should_rescan(sym)
-                            if rescan_flag:
-                                symbols_to_scan.append(sym)
-                            elif cached_info:
-                                cached_results[sym] = cached_info
-                            else:
-                                symbols_to_scan.append(sym)
-                    else:
-                        symbols_to_scan = list(stock_data_map.keys())
-
-                    if cached_results:
-                        st.caption(f"♻️ Reusing {len(cached_results)} cached results (active in Sonnet watchlist)")
 
                     status_text.text(f"Step 2/3: Calculating indicators & scoring {len(symbols_to_scan)} stocks...")
                     progress.progress(55)

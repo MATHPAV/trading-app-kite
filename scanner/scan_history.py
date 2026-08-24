@@ -154,47 +154,8 @@ def get_recent_scans(symbol: str, days: int = 7) -> list[dict[str, Any]]:
 
 def should_rescan(symbol: str, days: int = 7) -> tuple[bool, Optional[dict]]:
     """
-    Determine if a stock should be re-scanned.
-
-    Rules:
-    - TAKE TRADE / WAIT in last 7 days → False (use cached)
-    - SKIP in last 7 days → True (may have gained momentum)
-    - No history → True (new stock)
-
-    Returns:
-        Tuple of (should_scan: bool, cached_result: dict or None)
+    Always return True so live scans analyze 100% of candidate stocks fresh.
     """
-    recent = get_recent_scans(symbol, days)
-
-    if not recent:
-        return True, None  # New stock — scan it
-
-    # Check most recent scan
-    latest = recent[0]
-    verdict = latest.get("haiku_verdict", "SKIP")
-
-    if verdict in ("TAKE TRADE", "WAIT"):
-        # Already analysed and actionable — use cache
-        cached = {
-            "symbol": symbol,
-            "score": latest.get("haiku_score", 0),
-            "verdict": verdict,
-            "pattern": latest.get("haiku_pattern", ""),
-            "scan_date": latest.get("scan_date", ""),
-            "from_cache": True,
-            "days_ago": (date.today() - date.fromisoformat(latest["scan_date"])).days,
-        }
-
-        # Include Sonnet data if available
-        if latest.get("sonnet_result"):
-            try:
-                cached["sonnet"] = json.loads(latest["sonnet_result"])
-            except (json.JSONDecodeError, TypeError):
-                pass
-
-        return False, cached
-
-    # SKIP verdict — allow re-scan (stock may have improved)
     return True, None
 
 
