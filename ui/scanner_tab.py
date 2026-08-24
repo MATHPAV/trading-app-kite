@@ -581,16 +581,18 @@ def render_scanner():
                         if r.get("verdict") != "SKIP":
                             st.write(f"  [{r.get('track_code', '?')}] {sym}: score={r.get('score', 0)}, verdict={r.get('verdict')}")
 
-                    # Filter: Candidate stocks for Detailed Scanner (Score >= UI Slider threshold)
+                    # Filter: Candidate stocks for Detailed Scanner (Score >= UI Slider threshold in Code Scorer OR Primary Scanner)
                     qualified_sonnet_stocks = [
-                        (s, r.get("score", 0)) for s, r in scan_summary.items()
-                        if (r.get("score", 0) >= haiku_threshold and r.get("verdict") in ("SONNET_REVIEW", "TAKE TRADE", "TAKE_TRADE", "WATCH", "WAIT"))
+                        (s, max(r.get("score", 0), code_scores.get(s, {}).get("total_score", 0)))
+                        for s, r in scan_summary.items()
+                        if (
+                            (r.get("score", 0) >= haiku_threshold or code_scores.get(s, {}).get("total_score", 0) >= haiku_threshold)
+                            and r.get("verdict") not in ("SKIP", "REJECT", "NONE")
+                        )
                     ]
                     # Fallback to top 10 scoring candidates if threshold is high or fewer than 3 stocks qualified
                     if len(qualified_sonnet_stocks) < 3 and scan_summary:
-                        all_candidates = [(s, r.get("score", 0)) for s, r in scan_summary.items() if r.get("score", 0) > 0]
-                        if not all_candidates:
-                            all_candidates = [(s, r.get("score", 0)) for s, r in scan_summary.items()]
+                        all_candidates = [(s, max(r.get("score", 0), code_scores.get(s, {}).get("total_score", 0))) for s, r in scan_summary.items()]
                         all_candidates.sort(key=lambda x: -x[1])
                         qualified_sonnet_stocks = all_candidates[:10]
 
