@@ -605,19 +605,27 @@ def render_scanner():
 
 
                     # Step 3: Detailed Scanner (Sonnet)
+                    sonnet_results = {}
+                    sonnet_cost = 0.0
                     if stocks_for_sonnet:
                         status_text.text(f"Step 3/3: Detailed Scanner on {len(stocks_for_sonnet)} stocks...")
                         progress.progress(80)
 
-                        sonnet_results, sonnet_cost = deep_dive_all(
-                            take_trade_stocks=stocks_for_sonnet,
-                            wait_stocks=[],
-                            stock_data_map=indicator_data,
-                            haiku_results=scan_summary,
-                            rag_retriever=retriever,
-                            client=client,
-                            market_context=market_context,
-                        )
+                        try:
+                            sonnet_results, sonnet_cost = deep_dive_all(
+                                take_trade_stocks=stocks_for_sonnet,
+                                wait_stocks=[],
+                                stock_data_map=indicator_data,
+                                haiku_results=scan_summary,
+                                rag_retriever=retriever,
+                                client=None,
+                                market_context=market_context,
+                            )
+                        except Exception as sonnet_exc:
+                            logger.error("Detailed Scanner (Sonnet) failed: %s", sonnet_exc, exc_info=True)
+                            st.error(f"❌ Secondary AI Scanner Error: {sonnet_exc}")
+                            sonnet_results = {}
+                            sonnet_cost = 0.0
 
 
 
