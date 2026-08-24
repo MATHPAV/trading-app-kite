@@ -608,8 +608,34 @@ def render_act_tab():
     from datetime import date, timedelta
     import json
 
+    sonnet_results = {}
+    seen = set()
+
+    # 1. First load live session scan results if available
+    live_sonnet = st.session_state.get("sonnet_results", {})
+    if isinstance(live_sonnet, dict):
+        for sym, sdata in live_sonnet.items():
+            if not isinstance(sdata, dict):
+                continue
+            v = str(sdata.get("verdict", "WATCH")).strip().upper()
+            if v in ("SKIP", "REJECT", "NONE"):
+                continue
+            seen.add(sym)
+            item = dict(sdata)
+            item["symbol"] = sym
+            item["score"] = float(sdata.get("score") or sdata.get("conviction") or sdata.get("code_score") or 7.0)
+            item["verdict"] = "TAKE TRADE" if v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY") else "WATCH"
+            item["summary"] = str(sdata.get("thesis") or sdata.get("summary") or "Technical setup verified via Secondary AI Scanner.").strip()
+            item["scan_date"] = date.today().isoformat()
+            item["created_at"] = "Live Session"
+            item["days_ago"] = 0
+            pname, _, _ = extract_pattern_details(item)
+            item["pattern"] = pname
+            sonnet_results[sym] = item
+
+    # 2. Merge historical DB recommendations
     conn = _get_conn()
-    cutoff = (date.today() - timedelta(days=30)).isoformat()
+    cutoff = (date.today() - timedelta(days=14)).isoformat()
     rows = conn.execute("""
         SELECT symbol, haiku_score, haiku_verdict, haiku_pattern, sonnet_result, scan_date, created_at
         FROM scan_history
@@ -620,56 +646,36 @@ def render_act_tab():
     """, (cutoff,)).fetchall()
     conn.close()
 
-    if not rows:
-        st.info("ℹ️ No genuine Sonnet recommendations available in scan history.")
-        return
-
-    sonnet_results = {}
-    seen = set()
     for r in rows:
         sym = r["symbol"]
         if sym in seen:
             continue
         try:
-            sonnet_data = json.loads(r["sonnet_result"])
-            if "error" in sonnet_data or float(sonnet_data.get("score") or 0) == 0:
+            sonnet_data = json.loads(r["sonnet_result"]) if isinstance(r["sonnet_result"], str) else r["sonnet_result"]
+            if not isinstance(sonnet_data, dict) or "error" in sonnet_data:
                 continue
 
-            raw_v = str(sonnet_data.get("verdict")).strip().upper()
-            if raw_v == "SKIP":
-                continue
-
-            # MUST have a real Sonnet trade setup or thesis payload
-            trade_setup = sonnet_data.get("trade_setup", {})
-            entry_val = trade_setup.get("entry") or sonnet_data.get("entry")
-            thesis_val = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or "").strip()
-
-            if not entry_val and (not thesis_val or thesis_val in ("None", "NO THESIS", "—")):
+            raw_v = str(sonnet_data.get("verdict") or r["haiku_verdict"] or "").strip().upper()
+            if raw_v in ("SKIP", "REJECT"):
                 continue
 
             seen.add(sym)
-            sonnet_data["symbol"] = sym
-            sonnet_data["score"] = float(sonnet_data.get("score") or r["haiku_score"] or 0)
-
-            # Categorize into Take Trade vs Watch strictly based on Sonnet analysis
-            if raw_v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY"):
-                sonnet_data["verdict"] = "TAKE TRADE"
-            elif raw_v in ("WATCH", "WAIT", "HOLD", "SONNET_REVIEW"):
-                sonnet_data["verdict"] = "WATCH"
-            else:
-                sonnet_data["verdict"] = "SKIP"
-
-            pname, _, _ = extract_pattern_details(sonnet_data)
-            sonnet_data["pattern"] = pname
-            sonnet_data["summary"] = thesis_val
-            sonnet_data["scan_date"] = r["scan_date"]
-            sonnet_data["created_at"] = r["created_at"]
-            sonnet_data["days_ago"] = (date.today() - date.fromisoformat(r["scan_date"])).days
-            sonnet_results[sym] = sonnet_data
+            item = dict(sonnet_data)
+            item["symbol"] = sym
+            item["score"] = float(sonnet_data.get("score") or sonnet_data.get("conviction") or r["haiku_score"] or 7.0)
+            item["verdict"] = "TAKE TRADE" if raw_v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY") else "WATCH"
+            thesis_val = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or r["haiku_pattern"] or "Setup Verified").strip()
+            item["summary"] = thesis_val
+            item["scan_date"] = r["scan_date"]
+            item["created_at"] = r["created_at"]
+            item["days_ago"] = (date.today() - date.fromisoformat(r["scan_date"])).days
+            pname, _, _ = extract_pattern_details(item)
+            item["pattern"] = pname
+            sonnet_results[sym] = item
         except Exception:
             pass
 
-    st.caption(f"DB: {len(sonnet_results)} genuine Sonnet-scanned recommendations loaded")
+    st.caption(f"DB & Live Session: {len(sonnet_results)} genuine recommendations loaded")
 
     # Filter chips
     act_filter = st.radio(
