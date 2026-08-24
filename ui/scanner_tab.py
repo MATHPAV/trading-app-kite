@@ -584,19 +584,24 @@ def render_scanner():
                     # Filter: Candidate stocks for Detailed Scanner
                     qualified_sonnet_stocks = [
                         (s, r.get("score", 0)) for s, r in scan_summary.items()
-                        if (r.get("verdict") in ("SONNET_REVIEW", "TAKE TRADE", "WATCH") and r.get("score", 0) >= haiku_threshold)
+                        if (r.get("verdict") not in ("SKIP", "REJECT", "NONE") and r.get("score", 0) >= haiku_threshold)
                     ]
-                    # Fallback to top 5 scoring candidates if threshold is high
-                    if not qualified_sonnet_stocks and scan_summary:
-                        qualified_sonnet_stocks = [
-                            (s, r.get("score", 0)) for s, r in sorted(scan_summary.items(), key=lambda x: -x[1].get("score", 0))[:5]
-                        ]
+                    # Fallback to top 10 scoring candidates if threshold is high or fewer than 3 stocks qualified
+                    if len(qualified_sonnet_stocks) < 3 and scan_summary:
+                        all_candidates = [(s, r.get("score", 0)) for s, r in scan_summary.items() if r.get("score", 0) > 0]
+                        if not all_candidates:
+                            all_candidates = [(s, r.get("score", 0)) for s, r in scan_summary.items()]
+                        all_candidates.sort(key=lambda x: -x[1])
+                        qualified_sonnet_stocks = all_candidates[:10]
 
                     # Sort by score descending and cap at top 15 candidates
                     qualified_sonnet_stocks.sort(key=lambda x: -x[1])
                     stocks_for_sonnet = [s for s, score in qualified_sonnet_stocks[:15]]
 
-                    st.info(f"🎯 **{len(stocks_for_sonnet)}** High-Conviction Candidates → Detailed Scanner")
+                    if stocks_for_sonnet:
+                        st.info(f"🎯 **{len(stocks_for_sonnet)}** High-Conviction Candidates → Detailed AI Secondary Scanner")
+                    else:
+                        st.warning("⚠️ No candidate stocks passed Stage 1 filtering. Try lowering the 'Scanner Threshold' slider.")
 
 
                     # Step 3: Detailed Scanner (Sonnet)
