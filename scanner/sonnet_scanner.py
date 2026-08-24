@@ -270,8 +270,33 @@ def deep_dive(
             last_error = or_exc
             logger.warning("%s: OpenRouter fallback error (%s)", symbol, or_exc)
 
+    # 3. Try Groq (openai/gpt-oss-120b) fallback if Sonnet (Anthropic & OpenRouter) gave no result
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not raw_text and groq_key:
+        try:
+            import groq
+            groq_model = getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b") or "openai/gpt-oss-120b"
+            logger.info("%s: Executing Stage 2 Analysis deep-dive via Groq (%s)...", symbol, groq_model)
+            gclient = groq.Groq(api_key=groq_key)
+            g_response = gclient.chat.completions.create(
+                model=groq_model,
+                messages=[
+                    {"role": "system", "content": system_content},
+                    {"role": "user", "content": user_content},
+                ],
+                max_tokens=SONNET_MAX_TOKENS,
+                timeout=120.0,
+            )
+            if g_response.choices and g_response.choices[0].message.content:
+                raw_text = g_response.choices[0].message.content
+                chosen_model = f"{groq_model} (Groq Alternative)"
+                cost = 0.0
+        except Exception as groq_exc:
+            last_error = groq_exc
+            logger.warning("%s: Groq (GPT-OSS) fallback error (%s)", symbol, groq_exc)
+
     if not raw_text:
-        raise ValueError(f"Failed to generate Sonnet deep-dive analysis for {symbol}: {last_error}")
+        raise ValueError(f"Failed to generate deep-dive analysis for {symbol}: {last_error}")
 
 
     cleaned = _strip_json_fences(raw_text)
