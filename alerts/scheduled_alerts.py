@@ -75,15 +75,22 @@ def format_evening_summary(
 
     total = len(haiku_results)
 
-    # Base evening summary strictly on Sonnet Stage 2 results (ignoring raw Haiku primary scans)
+    # Combine sonnet_results and scan_summary so Telegram matches ACT tab 1:1
+    merged_results = dict(sonnet_results)
+    for sym, r in haiku_results.items():
+        if sym not in merged_results and isinstance(r, dict):
+            v = str(r.get("verdict", "")).strip().upper()
+            if v not in ("SKIP", "REJECT", "NONE"):
+                merged_results[sym] = r
+
     take_trade = []
     wait = []
 
-    for sym, r in sonnet_results.items():
+    for sym, r in merged_results.items():
         v = str(r.get("verdict", "")).strip().upper()
         if v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY"):
             take_trade.append(sym)
-        elif v in ("WATCH", "WAIT", "HOLD"):
+        elif v in ("WATCH", "WAIT", "HOLD", "SONNET_REVIEW"):
             wait.append(sym)
 
     pnl_sign = "+" if portfolio_pnl >= 0 else ""
@@ -99,7 +106,7 @@ def format_evening_summary(
         if take_trade:
             lines.append("\n🎯 <b>Take Trade Setups:</b>")
             for sym in take_trade:
-                r = sonnet_results[sym]
+                r = merged_results[sym]
                 score = r.get("score") or r.get("conviction") or r.get("code_score") or 0
                 entry = r.get("entry") or r.get("trade_setup", {}).get("entry") or "—"
                 sl = r.get("sl") or r.get("trade_setup", {}).get("sl") or "—"
@@ -117,7 +124,7 @@ def format_evening_summary(
         if wait:
             lines.append("⏳ <b>Wait / Watch Setups:</b>")
             for sym in wait[:10]:  # Limit top 10 wait/watch
-                r = sonnet_results[sym]
+                r = merged_results[sym]
                 pattern = r.get("pattern") or r.get("pattern_setup", {}).get("pattern", "")
                 score = r.get("score") or r.get("conviction") or r.get("code_score") or 0
                 sector = get_sector(sym)

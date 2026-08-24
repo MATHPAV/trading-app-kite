@@ -668,6 +668,16 @@ def render_scanner():
                     st.session_state.scan_results = scan_summary
                     st.session_state.sonnet_results = sonnet_results
 
+                    # ─── MERGE CACHED RESULTS into display ───
+                    for sym, cached in cached_results.items():
+                        scan_summary[sym] = cached
+                        if cached.get("sonnet"):
+                            sonnet_results[sym] = cached["sonnet"]
+
+                    st.session_state.scan_results = scan_summary
+                    st.session_state.sonnet_results = sonnet_results
+                    st.session_state["_scan_running"] = False
+
                     # ─── LOG TO SCAN HISTORY (only full scans, not test/stopped) ───
                     scan_was_stopped = st.session_state.get("_scan_stopped", False)
 
@@ -691,16 +701,6 @@ def render_scanner():
                         st.caption("ℹ️ Test mode — results NOT saved to history")
                     elif scan_was_stopped:
                         st.caption("⚠️ Scan stopped — results NOT saved to history")
-
-                    # ─── MERGE CACHED RESULTS into display ───
-                    for sym, cached in cached_results.items():
-                        scan_summary[sym] = cached
-                        if cached.get("sonnet"):
-                            sonnet_results[sym] = cached["sonnet"]
-
-                    st.session_state.scan_results = scan_summary
-                    st.session_state.sonnet_results = sonnet_results
-                    st.session_state["_scan_running"] = False
 
                     # Display results — Sonnet cards (Option B style)
                     st.divider()
