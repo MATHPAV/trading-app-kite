@@ -524,15 +524,15 @@ def render_scanner():
                         candidates.append((sym, cs_score, data))
 
                     candidates.sort(key=lambda x: -x[1])
-                    stocks_for_groq = {sym: data for sym, score, data in candidates[:15]}
+                    stocks_for_groq = {sym: data for sym, score, data in candidates[:50]}
 
-                    # Fallback: if no candidates passed, take top 5 scored stocks
+                    # Fallback: if no candidates passed, take top 10 scored stocks
                     if not stocks_for_groq and indicator_data:
                         all_sorted = sorted(
                             indicator_data.keys(),
                             key=lambda s: -code_scores.get(s, {}).get("total_score", 0),
                         )
-                        for sym in all_sorted[:5]:
+                        for sym in all_sorted[:10]:
                             stocks_for_groq[sym] = indicator_data[sym]
 
                     if depth_filtered:
@@ -581,10 +581,10 @@ def render_scanner():
                         if r.get("verdict") != "SKIP":
                             st.write(f"  [{r.get('track_code', '?')}] {sym}: score={r.get('score', 0)}, verdict={r.get('verdict')}")
 
-                    # Filter: Candidate stocks for Detailed Scanner
+                    # Filter: Candidate stocks for Detailed Scanner (Score >= UI Slider threshold)
                     qualified_sonnet_stocks = [
                         (s, r.get("score", 0)) for s, r in scan_summary.items()
-                        if (r.get("verdict") not in ("SKIP", "REJECT", "NONE") and r.get("score", 0) >= haiku_threshold)
+                        if (r.get("score", 0) >= haiku_threshold and r.get("verdict") in ("SONNET_REVIEW", "TAKE TRADE", "TAKE_TRADE", "WATCH", "WAIT"))
                     ]
                     # Fallback to top 10 scoring candidates if threshold is high or fewer than 3 stocks qualified
                     if len(qualified_sonnet_stocks) < 3 and scan_summary:
@@ -594,12 +594,12 @@ def render_scanner():
                         all_candidates.sort(key=lambda x: -x[1])
                         qualified_sonnet_stocks = all_candidates[:10]
 
-                    # Sort by score descending and cap at top 15 candidates
+                    # Sort by score descending and take up to 50 qualified candidates
                     qualified_sonnet_stocks.sort(key=lambda x: -x[1])
-                    stocks_for_sonnet = [s for s, score in qualified_sonnet_stocks[:15]]
+                    stocks_for_sonnet = [s for s, score in qualified_sonnet_stocks[:50]]
 
                     if stocks_for_sonnet:
-                        st.info(f"🎯 **{len(stocks_for_sonnet)}** High-Conviction Candidates → Detailed AI Secondary Scanner")
+                        st.info(f"🎯 **{len(stocks_for_sonnet)}** High-Conviction Candidates (Score >= {haiku_threshold}) → Detailed AI Secondary Scanner")
                     else:
                         st.warning("⚠️ No candidate stocks passed Stage 1 filtering. Try lowering the 'Scanner Threshold' slider.")
 
