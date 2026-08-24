@@ -465,9 +465,57 @@ def render_watchlist():
 
 
 
-# ===========================================================================
-# Take Trade Tab — ONLY Sonnet output (now called from "Act" tab)
-# ===========================================================================
+def extract_pattern_details(sonnet: dict) -> tuple[str, str, dict]:
+    """
+    Extract a rich pattern name, summary description, and structural evidence breakdown
+    from Sonnet scan results.
+    """
+    pattern_name = ""
+    pattern_setup = sonnet.get("pattern_setup", {}) if isinstance(sonnet.get("pattern_setup"), dict) else {}
+    if pattern_setup.get("pattern"):
+        pattern_name = pattern_setup.get("pattern")
+    elif sonnet.get("pattern"):
+        pattern_name = sonnet.get("pattern")
+
+    if not pattern_name or pattern_name == "—":
+        parts = []
+        inst_sig = sonnet.get("institutional_signal")
+        sig_candle = sonnet.get("signal_candle", {})
+        sig_type = sig_candle.get("type") if isinstance(sig_candle, dict) else inst_sig
+        if sig_type == "OL":
+            parts.append("Institutional Open=Low (OL)")
+        elif sig_type == "OH":
+            parts.append("Institutional Open=High (OH)")
+
+        quad = sonnet.get("current_quadrant")
+        if quad == "Q1":
+            parts.append("Q1 Expansion")
+        elif quad == "Q2":
+            parts.append("Q2 Price Move")
+        elif quad == "Q3":
+            parts.append("Q3 Volatility Contraction")
+        elif quad == "Q4":
+            parts.append("Q4 Institutional Absorption")
+
+        wyckoff = sonnet.get("wyckoff_context", {})
+        if isinstance(wyckoff, dict):
+            phase = wyckoff.get("phase_guess")
+            if phase and phase != "NONE":
+                parts.append(f"Wyckoff {phase}")
+            elif wyckoff.get("sc_detected"):
+                parts.append("Selling Climax")
+
+        if parts:
+            pattern_name = " + ".join(parts)
+        else:
+            pattern_name = sonnet.get("haiku_pattern") or "Institutional Breakout Setup"
+
+    description = pattern_setup.get("description", "")
+    if not description:
+        description = sonnet.get("context_read") or sonnet.get("trend_summary") or ""
+
+    evidence = sonnet.get("evidence", {}) if isinstance(sonnet.get("evidence"), dict) else {}
+    return pattern_name, description, evidence
 
 
 def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
@@ -476,8 +524,7 @@ def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
     from datetime import date
 
     score = sonnet.get("score", 0)
-    pattern_setup = sonnet.get("pattern_setup", {})
-    pattern = pattern_setup.get("pattern", sonnet.get("pattern", "—"))
+    pattern_name, description, evidence = extract_pattern_details(sonnet)
     sector = get_sector(sym)
     track_code = sonnet.get("track_code", sonnet.get("track", "")[:1] if sonnet.get("track") else "")
     track_label = f"[{track_code}] " if track_code else ""
@@ -492,11 +539,11 @@ def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
         date_badge = ""
 
     date_str = f" | {date_badge}" if date_badge else ""
-    st.markdown(f"### {track_label}{sym} — {score}/10{date_str} | {pattern}")
+    st.markdown(f"### {track_label}{sym} — {score}/10{date_str} | {pattern_name}")
     st.caption(f"Sector: {sector}")
 
-    if pattern_setup.get("description"):
-        st.markdown(f"_{pattern_setup['description']}_")
+    if description:
+        st.markdown(f"_{description}_")
 
     trade_setup = sonnet.get("trade_setup", {})
     entry = trade_setup.get("entry") or sonnet.get("entry") or sonnet.get("close")
@@ -523,17 +570,31 @@ def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
         st.caption(f"SL: {trade_setup['sl_reasoning']}")
 
     thesis = sonnet.get("summary") or sonnet.get("thesis")
-    if thesis:
-        risk_level = sonnet.get("risk_level", "MEDIUM")
-        conviction = sonnet.get("conviction", f"{score}/10")
-        with st.expander(f"Risk: {risk_level} | Conviction: {conviction}", expanded=True):
-            st.markdown(f"**Sonnet Thesis & Rationale:** {thesis}")
+    risk_level = sonnet.get("risk_level", "MEDIUM")
+    conviction = sonnet.get("conviction", f"{score}/10")
+
+    if thesis or evidence:
+        with st.expander(f"🔍 Pattern Details, VSA Evidence & Rationale (Risk: {risk_level} | Conviction: {conviction})", expanded=True):
+            if thesis:
+                st.markdown(f"**Sonnet Thesis & Rationale:** {thesis}")
+            
+            if evidence:
+                st.markdown("---")
+                st.markdown("**📊 VSA & Wyckoff Structural Evidence:**")
+                if evidence.get("structure"):
+                    st.markdown(f"- 📐 **Structure:** {evidence['structure']}")
+                if evidence.get("volume"):
+                    st.markdown(f"- 📊 **Volume Signature:** {evidence['volume']}")
+                if evidence.get("quadrant_read"):
+                    st.markdown(f"- 🧩 **Quadrant Sequence:** {evidence['quadrant_read']}")
+                if evidence.get("resistance"):
+                    st.markdown(f"- 🎯 **Resistance Analysis:** {evidence['resistance']}")
 
     if show_log_button:
         if st.button(f"📝 Log Trade — {sym}", key=f"tt_{sym}"):
             st.session_state.prefill_journal = {
                 "symbol": sym, "entry_price": entry, "sl": sl,
-                "t1": t1, "t2": t2, "pattern": pattern,
+                "t1": t1, "t2": t2, "pattern": pattern_name,
             }
             st.success(f"✅ Switch to Journal tab to log {sym}")
 
@@ -598,8 +659,8 @@ def render_act_tab():
             else:
                 sonnet_data["verdict"] = "SKIP"
 
-            pattern_info = sonnet_data.get("pattern_setup", {})
-            sonnet_data["pattern"] = pattern_info.get("pattern") or sonnet_data.get("pattern") or r["haiku_pattern"] or "Breakout Setup"
+            pname, _, _ = extract_pattern_details(sonnet_data)
+            sonnet_data["pattern"] = pname
             sonnet_data["summary"] = thesis_val
             sonnet_data["scan_date"] = r["scan_date"]
             sonnet_data["created_at"] = r["created_at"]

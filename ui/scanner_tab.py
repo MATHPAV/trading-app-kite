@@ -702,11 +702,12 @@ def render_scanner():
 
                     # Show Sonnet results as Option B cards
                     if sonnet_results:
+                        from ui.watchlist_tab import extract_pattern_details
                         st.markdown("### 📊 Sonnet Analysis")
                         for sym, s in sorted(sonnet_results.items(), key=lambda x: x[1].get("score", 0), reverse=True):
                             score = s.get("score", 0)
                             verdict = s.get("verdict", scan_summary.get(sym, {}).get("verdict", "—"))
-                            pattern = s.get("pattern", s.get("pattern_setup", {}).get("pattern", "—"))
+                            pattern, desc, _ = extract_pattern_details(s)
                             trade_setup = s.get("trade_setup", {})
                             entry = trade_setup.get("entry", s.get("entry", "—"))
                             sl_v = trade_setup.get("sl", s.get("sl", "—"))
@@ -717,6 +718,7 @@ def render_scanner():
                             v_icon = "✅" if verdict == "TAKE TRADE" else "⏳" if verdict == "WAIT" else "❌"
                             border_color = "#00bcd4" if verdict == "TAKE TRADE" else "#ffa000" if verdict == "WAIT" else "#555"
 
+                            desc_str = f"<div style='margin-top:0.3rem;color:#bdbdbd;font-style:italic;font-size:0.8rem;'>{desc}</div>" if desc else ""
                             st.markdown(
                                 f"<div style='background:#262626;border:1px solid #333;border-left:4px solid {border_color};"
                                 f"border-radius:6px;padding:0.8rem 1rem;margin-bottom:0.5rem;'>"
@@ -724,6 +726,7 @@ def render_scanner():
                                 f"<span style='font-weight:bold;color:#fff;font-size:1rem;'>{v_icon} {sym}</span>"
                                 f"<span style='color:#9e9e9e;'>{score}/10 | {pattern}</span>"
                                 f"</div>"
+                                f"{desc_str}"
                                 f"<div style='margin-top:0.4rem;color:#e0e0e0;font-size:0.85rem;'>"
                                 f"Entry ₹{entry} │ SL ₹{sl_v} │ T1 ₹{t1_v} │ T2 ₹{t2_v} │ R:R {rr}"
                                 f"</div>"
@@ -783,10 +786,11 @@ def render_scanner():
         sonnet_r = st.session_state.get("sonnet_results", {})
 
         if sonnet_r:
+            from ui.watchlist_tab import extract_pattern_details
             for sym, s in sorted(sonnet_r.items(), key=lambda x: x[1].get("score", 0), reverse=True):
                 score = s.get("score", 0)
                 verdict = s.get("verdict", "—")
-                pattern = s.get("pattern", s.get("pattern_setup", {}).get("pattern", "—"))
+                pattern, desc, _ = extract_pattern_details(s)
                 trade_setup = s.get("trade_setup", {})
                 entry = trade_setup.get("entry", s.get("entry", "—"))
                 sl_v = trade_setup.get("sl", s.get("sl", "—"))
@@ -797,6 +801,7 @@ def render_scanner():
                 v_icon = "✅" if verdict == "TAKE TRADE" else "⏳" if verdict == "WAIT" else "❌"
                 border_color = "#00bcd4" if verdict == "TAKE TRADE" else "#ffa000" if verdict == "WAIT" else "#555"
 
+                desc_str = f"<div style='margin-top:0.3rem;color:#bdbdbd;font-style:italic;font-size:0.8rem;'>{desc}</div>" if desc else ""
                 st.markdown(
                     f"<div style='background:#262626;border:1px solid #333;border-left:4px solid {border_color};"
                     f"border-radius:6px;padding:0.8rem 1rem;margin-bottom:0.5rem;'>"
@@ -804,6 +809,7 @@ def render_scanner():
                     f"<span style='font-weight:bold;color:#fff;font-size:1rem;'>{v_icon} {sym}</span>"
                     f"<span style='color:#9e9e9e;'>{score}/10 | {pattern}</span>"
                     f"</div>"
+                    f"{desc_str}"
                     f"<div style='margin-top:0.4rem;color:#e0e0e0;font-size:0.85rem;'>"
                     f"Entry ₹{entry} │ SL ₹{sl_v} │ T1 ₹{t1_v} │ T2 ₹{t2_v} │ R:R {rr}"
                     f"</div>"
