@@ -155,6 +155,8 @@ def merge_sonnet_with_gate_payload(
 # Single deep dive execution
 # ---------------------------------------------------------------------------
 
+_ANTHROPIC_CREDIT_EXHAUSTED = False
+
 def deep_dive(
     symbol: str,
     stock_data: dict[str, Any],
@@ -168,6 +170,8 @@ def deep_dive(
     """
     Perform a Sonnet deep-dive analysis on a single stock using Analysis-Only architecture.
     """
+    global _ANTHROPIC_CREDIT_EXHAUSTED
+
     news_context = stock_data.get("_news_context", "")
     if not news_context:
         try:
@@ -206,8 +210,8 @@ def deep_dive(
     last_error = None
     chosen_model = os.getenv("SONNET_MODEL", "claude-sonnet-5")
 
-    # 1. Try provided client or Direct Anthropic API
-    if client is not None or anthropic_key:
+    # 1. Try provided client or Direct Anthropic API (unless credits are exhausted)
+    if (client is not None or (anthropic_key and not _ANTHROPIC_CREDIT_EXHAUSTED)):
         try:
             import anthropic
             if client is None:
@@ -244,7 +248,11 @@ def deep_dive(
             cost = (input_tokens * 3.0 + output_tokens * 15.0) / 1_000_000.0
         except Exception as exc:
             last_error = exc
-            logger.warning("%s: Anthropic API call error (%s) — checking OpenRouter fallback...", symbol, exc)
+            if "credit balance" in str(exc).lower():
+                _ANTHROPIC_CREDIT_EXHAUSTED = True
+                logger.warning("%s: Anthropic API credit exhausted -> Fast failover to OpenRouter/Groq", symbol)
+            else:
+                logger.warning("%s: Anthropic API call error (%s) — checking OpenRouter fallback...", symbol, exc)
 
     # 2. Try OpenRouter fallback if Direct Anthropic API failed or key missing
     if not raw_text and openrouter_key:
