@@ -92,9 +92,9 @@ def test_s3_assign_verdict_logic():
     # 3. pullback_required == True -> WAIT
     assert assign_verdict({"pullback_required": True}, {"qualitative_pass": True, "conviction": 7}) == "WAIT"
 
-    # 4. Standard take trade
+    # 4. Standard take trade vs watch
     assert assign_verdict({"pullback_required": False}, {"qualitative_pass": True, "conviction": 8}) == "TAKE TRADE"
-    assert assign_verdict({"pullback_required": False}, {"qualitative_pass": True, "conviction": 5}) == "TAKE TRADE"
+    assert assign_verdict({"pullback_required": False}, {"qualitative_pass": True, "conviction": 5}) == "WATCH"
 
 
 def test_s4_size_for_conviction():

@@ -36,6 +36,10 @@ CONVICTION_HALF_SIZE = 5     # Conviction 5-6 -> 0.5x size multiplier
 def assign_verdict(gate_payload: Dict[str, Any], sonnet: Dict[str, Any]) -> str:
     """
     Deterministically assign final trade verdict from gate state and Sonnet analysis.
+    - Conviction >= 7 + Sound setup -> TAKE TRADE
+    - Pullback required -> WAIT
+    - Conviction 4-6 OR Extended -> WATCH
+    - Conviction <= 3 OR Qualitative Fail -> SKIP
     """
     if not sonnet.get("qualitative_pass", False):
         return "SKIP"
@@ -46,6 +50,17 @@ def assign_verdict(gate_payload: Dict[str, Any], sonnet: Dict[str, Any]) -> str:
 
     if gate_payload.get("pullback_required", False):
         return "WAIT"
+
+    raw_v = str(sonnet.get("verdict", "")).strip().upper()
+    if raw_v in ("WATCH", "WAIT", "HOLD"):
+        return "WATCH"
+
+    if sonnet.get("chase_risk_assessment") == "EXTENDED_NO_BASE":
+        return "WATCH"
+
+    sl_assessment = str(sonnet.get("sl_placement", {}).get("assessment", "")).strip().upper() if isinstance(sonnet.get("sl_placement"), dict) else ""
+    if conviction in (4, 5, 6) or sl_assessment == "QUESTIONABLE":
+        return "WATCH"
 
     return "TAKE TRADE"
 
