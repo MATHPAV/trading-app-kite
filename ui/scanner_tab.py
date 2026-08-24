@@ -259,9 +259,23 @@ def render_scanner():
 
                     client = anthropic.Anthropic(api_key=anthropic_key, timeout=30.0) if anthropic_key else None
 
-                    # ─── ALWAYS SCAN FRESH FOR ALL CANDIDATES ───
-                    symbols_to_scan = list(stock_data_map.keys())
+                    # ─── DEDUP: Check scan history (7-day cache for genuine AI reviews) ───
+                    symbols_to_scan = []
                     cached_results = {}
+                    if not is_test_mode:
+                        for sym in stock_data_map.keys():
+                            rescan_flag, cached_info = should_rescan(sym)
+                            if rescan_flag:
+                                symbols_to_scan.append(sym)
+                            elif cached_info:
+                                cached_results[sym] = cached_info
+                            else:
+                                symbols_to_scan.append(sym)
+                    else:
+                        symbols_to_scan = list(stock_data_map.keys())
+
+                    if cached_results:
+                        st.caption(f"♻️ Reusing {len(cached_results)} valid 7-day Secondary AI recommendations (saving API tokens)")
 
                     status_text.text(f"Step 2/3: Calculating indicators & scoring {len(symbols_to_scan)} stocks...")
                     progress.progress(55)

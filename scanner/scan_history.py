@@ -52,6 +52,12 @@ def _get_conn() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute(_CREATE_SCAN_HISTORY_SQL)
     conn.execute(_CREATE_INDEX_SQL)
+    # Auto-purge records older than 7 days
+    try:
+        cutoff = (date.today() - timedelta(days=7)).isoformat()
+        conn.execute("DELETE FROM scan_history WHERE scan_date < ?", (cutoff,))
+    except Exception:
+        pass
     conn.commit()
     return conn
 
@@ -152,10 +158,63 @@ def get_recent_scans(symbol: str, days: int = 7) -> list[dict[str, Any]]:
         conn.close()
 
 
+def _is_genuine_ai(sonnet_data: dict) -> bool:
+    if not isinstance(sonnet_data, dict) or "error" in sonnet_data:
+        return False
+    if sonnet_data.get("model_id") == "deterministic-engine":
+        return False
+    ev = sonnet_data.get("evidence", {})
+    if isinstance(ev, dict) and ev.get("llm_fallback"):
+        return False
+    thesis = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or "").strip()
+    if "Technical setup via Code Scorer" in thesis or not thesis or thesis in ("None", "NO THESIS", "—"):
+        return False
+    return True
+
+
+def purge_old_scans(days: int = 7) -> int:
+    """Purge scan history records older than N days (default: 7 days)."""
+    conn = sqlite3.connect(str(_DB_PATH))
+    try:
+        cutoff = (date.today() - timedelta(days=days)).isoformat()
+        cursor = conn.execute("DELETE FROM scan_history WHERE scan_date < ?", (cutoff,))
+        conn.commit()
+        return cursor.rowcount
+    finally:
+        conn.close()
+
+
 def should_rescan(symbol: str, days: int = 7) -> tuple[bool, Optional[dict]]:
     """
-    Always return True so live scans analyze 100% of candidate stocks fresh.
+    Determine if a stock should be re-scanned.
+    Rule: Re-use cached result ONLY if a genuine detailed Secondary AI review exists
+    within the last 7 days (saves API tokens). Otherwise scan fresh.
     """
+    recent = get_recent_scans(symbol, days)
+    if not recent:
+        return True, None
+
+    latest = recent[0]
+    verdict = str(latest.get("haiku_verdict", "SKIP")).strip().upper()
+    if verdict in ("TAKE TRADE", "WAIT", "WATCH") and latest.get("sonnet_result"):
+        try:
+            sdata = json.loads(latest["sonnet_result"]) if isinstance(latest["sonnet_result"], str) else latest["sonnet_result"]
+            if _is_genuine_ai(sdata):
+                cached = {
+                    "symbol": symbol,
+                    "score": float(sdata.get("score") or sdata.get("conviction") or latest.get("haiku_score") or 7.0),
+                    "verdict": verdict,
+                    "pattern": latest.get("haiku_pattern", ""),
+                    "scan_date": latest.get("scan_date", ""),
+                    "sonnet": sdata,
+                    "thesis": str(sdata.get("thesis") or sdata.get("summary") or "").strip(),
+                    "from_cache": True,
+                    "days_ago": (date.today() - date.fromisoformat(latest["scan_date"])).days,
+                }
+                return False, cached
+        except Exception:
+            pass
+
     return True, None
 
 
