@@ -94,30 +94,43 @@ def format_evening_summary(
     ]
 
     if not take_trade and not wait:
-        lines.append("\nℹ️ <b>No stocks qualified today after Sonnet Stage 2 analysis.</b>")
+        lines.append("\nℹ️ <b>No stocks qualified today after Secondary AI Scanner analysis.</b>")
     else:
         if take_trade:
-            lines.append("\n<b>Take Trade:</b>")
+            lines.append("\n🎯 <b>Take Trade Setups:</b>")
             for sym in take_trade:
                 r = sonnet_results[sym]
-                pattern = r.get("pattern", "")
-                score = r.get("score", 0)
-                entry = r.get("entry", r.get("trade_setup", {}).get("entry", "—"))
-                sl = r.get("sl", r.get("trade_setup", {}).get("sl", "—"))
-                t1 = r.get("t1", r.get("trade_setup", {}).get("t1", "—"))
+                score = r.get("score") or r.get("conviction") or r.get("code_score") or 0
+                entry = r.get("entry") or r.get("trade_setup", {}).get("entry") or "—"
+                sl = r.get("sl") or r.get("trade_setup", {}).get("sl") or "—"
+                t1 = r.get("t1") or r.get("trade_setup", {}).get("t1") or "—"
                 sector = get_sector(sym)
+                thesis = str(r.get("thesis") or r.get("summary") or "").strip()
+
                 lines.append(f"• <b>{sym}</b> [{sector}] — Score: {score}/10 | Entry: ₹{entry} | SL: ₹{sl} | T1: ₹{t1}")
+                if thesis and thesis not in ("None", "NO THESIS", "—"):
+                    # Format thesis neatly
+                    clean_thesis = thesis.replace("<", "&lt;").replace(">", "&gt;")
+                    lines.append(f"  💡 <i>{clean_thesis}</i>")
+                lines.append("")
 
         if wait:
-            lines.append("\n<b>Wait / Watch:</b>")
+            lines.append("⏳ <b>Wait / Watch Setups:</b>")
             for sym in wait[:10]:  # Limit top 10 wait/watch
                 r = sonnet_results[sym]
-                pattern = r.get("pattern", "")
-                score = r.get("score", 0)
+                pattern = r.get("pattern") or r.get("pattern_setup", {}).get("pattern", "")
+                score = r.get("score") or r.get("conviction") or r.get("code_score") or 0
                 sector = get_sector(sym)
-                lines.append(f"• <b>{sym}</b> [{sector}] — {pattern} (Score: {score}/10)")
+                thesis = str(r.get("thesis") or r.get("summary") or "").strip()
 
-    return "\n".join(lines)
+                pattern_str = f" — {pattern}" if pattern else ""
+                lines.append(f"• <b>{sym}</b> [{sector}]{pattern_str} (Score: {score}/10)")
+                if thesis and thesis not in ("None", "NO THESIS", "—"):
+                    clean_thesis = thesis.replace("<", "&lt;").replace(">", "&gt;")
+                    lines.append(f"  💡 <i>{clean_thesis}</i>")
+                lines.append("")
+
+    return "\n".join(lines).strip()
 
 
 def send_morning_brief(intelligence_results: list[dict[str, Any]]) -> bool:
