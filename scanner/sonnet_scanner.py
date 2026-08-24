@@ -213,9 +213,10 @@ def deep_dive(
             if client is None:
                 client = anthropic.Anthropic(api_key=anthropic_key, timeout=120.0)
             
-            logger.info("%s: Executing Stage 2 Analysis deep-dive via Anthropic API (%s)...", symbol, chosen_model)
+            logger.info("%s: Executing Stage 2 Analysis deep-dive via Anthropic API (%s, temp=0)...", symbol, chosen_model)
             response = client.messages.create(
                 model=chosen_model,
+                temperature=0.0,
                 max_tokens=SONNET_MAX_TOKENS,
                 system=system_content,
                 messages=[{"role": "user", "content": user_content}],
@@ -244,13 +245,15 @@ def deep_dive(
         try:
             import requests
             or_model = "anthropic/claude-sonnet-5"
-            logger.info("%s: Executing Stage 2 Analysis deep-dive via OpenRouter (%s)...", symbol, or_model)
+            logger.info("%s: Executing Stage 2 Analysis deep-dive via OpenRouter (%s, temp=0)...", symbol, or_model)
             headers = {
                 "Authorization": f"Bearer {openrouter_key}",
                 "Content-Type": "application/json",
             }
             payload_or = {
                 "model": or_model,
+                "temperature": 0.0,
+                "seed": 42,
                 "max_tokens": SONNET_MAX_TOKENS,
                 "messages": [
                     {"role": "system", "content": system_content},
@@ -276,10 +279,12 @@ def deep_dive(
         try:
             import groq
             groq_model = getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b") or "openai/gpt-oss-120b"
-            logger.info("%s: Executing Stage 2 Analysis deep-dive via Groq (%s)...", symbol, groq_model)
+            logger.info("%s: Executing Stage 2 Analysis deep-dive via Groq (%s, temp=0)...", symbol, groq_model)
             gclient = groq.Groq(api_key=groq_key)
             g_response = gclient.chat.completions.create(
                 model=groq_model,
+                temperature=0.0,
+                seed=42,
                 messages=[
                     {"role": "system", "content": system_content},
                     {"role": "user", "content": user_content},
