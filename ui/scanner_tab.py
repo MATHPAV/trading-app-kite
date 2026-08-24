@@ -714,16 +714,18 @@ def render_scanner():
                             t1_v = trade_setup.get("t1", s.get("t1", "—"))
                             t2_v = trade_setup.get("t2", s.get("t2", "—"))
                             rr = trade_setup.get("rr_ratio", s.get("rr_ratio", "—"))
+                            model_id = s.get("model_id", "claude-sonnet-5")
 
                             v_icon = "✅" if verdict == "TAKE TRADE" else "⏳" if verdict == "WAIT" else "❌"
                             border_color = "#00bcd4" if verdict == "TAKE TRADE" else "#ffa000" if verdict == "WAIT" else "#555"
 
                             desc_str = f"<div style='margin-top:0.3rem;color:#bdbdbd;font-style:italic;font-size:0.8rem;'>{desc}</div>" if desc else ""
+                            model_str = f"<span style='background:#1e293b;color:#38bdf8;padding:2px 6px;border-radius:4px;font-size:0.75rem;margin-left:8px;'>🤖 {model_id}</span>"
                             st.markdown(
                                 f"<div style='background:#262626;border:1px solid #333;border-left:4px solid {border_color};"
                                 f"border-radius:6px;padding:0.8rem 1rem;margin-bottom:0.5rem;'>"
                                 f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
-                                f"<span style='font-weight:bold;color:#fff;font-size:1rem;'>{v_icon} {sym}</span>"
+                                f"<span style='font-weight:bold;color:#fff;font-size:1rem;'>{v_icon} {sym} {model_str}</span>"
                                 f"<span style='color:#9e9e9e;'>{score}/10 | {pattern}</span>"
                                 f"</div>"
                                 f"{desc_str}"

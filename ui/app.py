@@ -26,7 +26,7 @@ from logging.handlers import RotatingFileHandler
 from dotenv import load_dotenv
 from streamlit_autorefresh import st_autorefresh
 
-load_dotenv()
+load_dotenv(override=True)
 
 # Helper: Load setting from st.secrets (Streamlit Cloud) or os.getenv (.env)
 def get_secret(key: str, default: str = "") -> str:
@@ -566,21 +566,13 @@ with tabs[8]:
                         new_token = resp["data"]["access_token"]
                         os.environ["KITE_ACCESS_TOKEN"] = new_token
                         st.session_state["kite_access_token"] = new_token
-                        # Update .env file
+                        
+                        # Update .env file using set_key
+                        from dotenv import set_key, load_dotenv
                         env_path = Path(__file__).parent.parent / ".env"
                         if env_path.exists():
-                            lines = env_path.read_text(encoding="utf-8").splitlines()
-                            new_lines = []
-                            found = False
-                            for line in lines:
-                                if line.startswith("KITE_ACCESS_TOKEN="):
-                                    new_lines.append(f"KITE_ACCESS_TOKEN={new_token}")
-                                    found = True
-                                else:
-                                    new_lines.append(line)
-                            if not found:
-                                new_lines.append(f"KITE_ACCESS_TOKEN={new_token}")
-                            env_path.write_text("\n".join(new_lines), encoding="utf-8")
+                            set_key(str(env_path), "KITE_ACCESS_TOKEN", new_token)
+                        load_dotenv(str(env_path), override=True)
                         st.success("✅ Zerodha Authenticated Successfully! Kite Stream Live.")
                         _time.sleep(1)
                         st.rerun()
