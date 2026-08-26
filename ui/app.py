@@ -351,8 +351,11 @@ st.markdown("""
     box-shadow: 0 4px 12px rgba(126, 224, 129, 0.25) !important;
     transition: all 0.2s ease-in-out !important;
 }
-.stButton > button[kind="primary"]:hover {
-    transform: translateY(-1px) !important;
+.stButton > button[kind="primary"]:hover,
+.stButton > button[kind="primary"]:focus,
+.stButton > button[kind="primary"]:active {
+    background: linear-gradient(135deg, #95f098 0%, #68d66c 100%) !important;
+    color: #0a0f14 !important;
     box-shadow: 0 6px 16px rgba(126, 224, 129, 0.4) !important;
 }
 .stButton > button:not([kind="primary"]) {
@@ -363,10 +366,34 @@ st.markdown("""
     border-radius: 6px !important;
     transition: all 0.2s ease-in-out !important;
 }
-.stButton > button:not([kind="primary"]):hover {
+.stButton > button:not([kind="primary"]):hover,
+.stButton > button:not([kind="primary"]):focus,
+.stButton > button:not([kind="primary"]):active {
     background: #1a2a36 !important;
     border-color: #7ee081 !important;
     color: #7ee081 !important;
+    box-shadow: 0 2px 10px rgba(126, 224, 129, 0.2) !important;
+}
+
+/* Top Bar Logout Button Custom Styling — Dark Red Glass Pill (No White Background) */
+button[key="btn_logout_topbar"],
+button[key="btn_manual_logout_session"] {
+    background: rgba(42, 16, 16, 0.85) !important;
+    color: #f87171 !important;
+    border: 1px solid rgba(248, 113, 113, 0.5) !important;
+    border-radius: 6px !important;
+    font-weight: 600 !important;
+}
+button[key="btn_logout_topbar"]:hover,
+button[key="btn_logout_topbar"]:focus,
+button[key="btn_logout_topbar"]:active,
+button[key="btn_manual_logout_session"]:hover,
+button[key="btn_manual_logout_session"]:focus,
+button[key="btn_manual_logout_session"]:active {
+    background: rgba(70, 20, 20, 0.95) !important;
+    color: #ffaaaa !important;
+    border-color: #f87171 !important;
+    box-shadow: 0 0 12px rgba(248, 113, 113, 0.4) !important;
 }
 
 /* Custom Scrollbar */
