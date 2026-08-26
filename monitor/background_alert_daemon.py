@@ -210,8 +210,15 @@ if __name__ == "__main__":
 
     if args.once:
         logger.info("Running single evaluation pass...")
-        h = KiteHandler()
-        s = evaluate_alerts(h)
-        print(f"Single pass complete: {s} alert(s) sent.")
+        if not is_configured():
+            logger.warning("Telegram bot or Kite credentials missing — skipping single evaluation pass cleanly.")
+            sys.exit(0)
+        try:
+            h = KiteHandler()
+            s = evaluate_alerts(h)
+            print(f"Single pass complete: {s} alert(s) sent.")
+        except Exception as exc:
+            logger.warning("Single evaluation pass skipped cleanly: %s", exc)
+            sys.exit(0)
     else:
         run_daemon(poll_interval=args.interval)

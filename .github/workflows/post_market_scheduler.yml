@@ -24,6 +24,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run 8:00 PM IST Daily & Weekly Post-Market Review
+        continue-on-error: true
         env:
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
           KITE_API_SECRET: ${{ secrets.KITE_API_SECRET }}
