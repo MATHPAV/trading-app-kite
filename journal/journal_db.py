@@ -367,6 +367,8 @@ def log_trade(trade: dict[str, Any]) -> int:
     if missing:
         raise ValueError(f"Missing required fields: {missing}")
 
+    from data.kite_handler import normalize_symbol
+    sym = normalize_symbol(trade["symbol"])
     entry_price = float(trade["entry_price"])
     sl = float(trade["sl"])
     sl_initial = float(trade.get("sl_initial", sl))
@@ -385,7 +387,7 @@ def log_trade(trade: dict[str, Any]) -> int:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                trade["symbol"],
+                sym,
                 trade["entry_date"],
                 entry_price,
                 sl,

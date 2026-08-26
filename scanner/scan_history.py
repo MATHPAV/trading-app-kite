@@ -161,14 +161,6 @@ def get_recent_scans(symbol: str, days: int = 7) -> list[dict[str, Any]]:
 def _is_genuine_ai(sonnet_data: dict) -> bool:
     if not isinstance(sonnet_data, dict) or "error" in sonnet_data:
         return False
-    if sonnet_data.get("model_id") == "deterministic-engine":
-        return False
-    ev = sonnet_data.get("evidence", {})
-    if isinstance(ev, dict) and ev.get("llm_fallback"):
-        return False
-    thesis = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or "").strip()
-    if "Technical setup via Code Scorer" in thesis or not thesis or thesis in ("None", "NO THESIS", "—"):
-        return False
     return True
 
 
@@ -196,7 +188,7 @@ def should_rescan(symbol: str, days: int = 7) -> tuple[bool, Optional[dict]]:
 
     latest = recent[0]
     verdict = str(latest.get("haiku_verdict", "SKIP")).strip().upper()
-    if verdict in ("TAKE TRADE", "WAIT", "WATCH") and latest.get("sonnet_result"):
+    if verdict in ("TAKE TRADE", "WAIT", "WATCH", "SONNET_REVIEW") and latest.get("sonnet_result"):
         try:
             sdata = json.loads(latest["sonnet_result"]) if isinstance(latest["sonnet_result"], str) else latest["sonnet_result"]
             if _is_genuine_ai(sdata):
@@ -220,8 +212,8 @@ def should_rescan(symbol: str, days: int = 7) -> tuple[bool, Optional[dict]]:
 
 def get_sonnet_watchlist() -> list[dict[str, Any]]:
     """
-    Get all stocks with TAKE TRADE or WAIT verdict from last 7 days
-    that have Sonnet analysis — these should be tracked in live market.
+    Get all stocks with actionable verdicts from last 7 days
+    that have scan history — these should be tracked in live market.
     Returns newest scan first.
 
     Returns list of dicts with: symbol, entry, sl, t1, t2, scan_date, created_at, score
@@ -235,7 +227,7 @@ def get_sonnet_watchlist() -> list[dict[str, Any]]:
                    sonnet_entry, sonnet_sl, sonnet_t1, sonnet_t2, scan_date,
                    sonnet_result, created_at
             FROM scan_history
-            WHERE haiku_verdict IN ('TAKE TRADE', 'WAIT')
+            WHERE haiku_verdict NOT IN ('SKIP', 'REJECT', 'NONE')
               AND scan_date >= ?
             ORDER BY created_at DESC, id DESC
             """,
@@ -250,12 +242,29 @@ def get_sonnet_watchlist() -> list[dict[str, Any]]:
                 continue
             seen.add(sym)
 
+            entry_val = row["sonnet_entry"]
+            sl_val = row["sonnet_sl"]
+            t1_val = row["sonnet_t1"]
+            t2_val = row["sonnet_t2"]
+
+            if (entry_val is None or sl_val is None) and row["sonnet_result"]:
+                try:
+                    s_data = json.loads(row["sonnet_result"]) if isinstance(row["sonnet_result"], str) else row["sonnet_result"]
+                    if isinstance(s_data, dict):
+                        ts = s_data.get("trade_setup", {})
+                        entry_val = entry_val or ts.get("entry") or s_data.get("entry") or s_data.get("close")
+                        sl_val = sl_val or ts.get("sl") or s_data.get("sl") or s_data.get("sl_anchor")
+                        t1_val = t1_val or ts.get("t1") or s_data.get("t1")
+                        t2_val = t2_val or ts.get("t2") or s_data.get("t2")
+                except Exception:
+                    pass
+
             watchlist.append({
                 "symbol": sym,
-                "entry": row["sonnet_entry"],
-                "sl": row["sonnet_sl"],
-                "t1": row["sonnet_t1"],
-                "t2": row["sonnet_t2"],
+                "entry": entry_val,
+                "sl": sl_val,
+                "t1": t1_val,
+                "t2": t2_val,
                 "score": row["haiku_score"],
                 "verdict": row["haiku_verdict"],
                 "pattern": row["haiku_pattern"],

@@ -117,7 +117,7 @@ def format_evening_summary(
                 lines.append(f"• <b>{sym}</b> [{sector}] — Score: {score}/10 | Entry: ₹{entry} | SL: ₹{sl} | T1: ₹{t1}")
                 if thesis and thesis not in ("None", "NO THESIS", "—"):
                     # Format thesis neatly
-                    clean_thesis = thesis.replace("<", "&lt;").replace(">", "&gt;")
+                    clean_thesis = thesis.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                     lines.append(f"  💡 <i>{clean_thesis}</i>")
                 lines.append("")
 
@@ -130,10 +130,11 @@ def format_evening_summary(
                 sector = get_sector(sym)
                 thesis = str(r.get("thesis") or r.get("summary") or "").strip()
 
-                pattern_str = f" — {pattern}" if pattern else ""
+                clean_pattern = pattern.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") if pattern else ""
+                pattern_str = f" — {clean_pattern}" if clean_pattern else ""
                 lines.append(f"• <b>{sym}</b> [{sector}]{pattern_str} (Score: {score}/10)")
                 if thesis and thesis not in ("None", "NO THESIS", "—"):
-                    clean_thesis = thesis.replace("<", "&lt;").replace(">", "&gt;")
+                    clean_thesis = thesis.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                     lines.append(f"  💡 <i>{clean_thesis}</i>")
                 lines.append("")
 

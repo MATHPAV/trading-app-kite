@@ -38,6 +38,32 @@ _OHLCV_COLUMNS = ["date", "open", "high", "low", "close", "volume"]
 # Type alias: symbol → instrument_token
 _InstrumentCache = dict[str, int]
 
+SYMBOL_MAP = {
+    "RBL BANK": "RBLBANK",
+    "RBL": "RBLBANK",
+    "UJJIVAN": "UJJIVANSFB",
+    "UJJIVAN BANK": "UJJIVANSFB",
+    "UJJIVAN SFB": "UJJIVANSFB",
+    "SOUTH INDIAN BANK": "SOUTHBANK",
+    "BHARAT FORGE": "BHARATFORG",
+    "INDSWFTLAB": "INDSWFTLAB",
+    "BAJAJ AUTO": "BAJAJ-AUTO",
+    "TATA MOTORS": "TATAMOTORS",
+    "TATA STEEL": "TATASTEEL",
+    "LARSEN & TOUBRO": "LT",
+    "L&T": "LT",
+}
+
+
+def normalize_symbol(symbol: str) -> str:
+    """Normalize trading symbol names to official Zerodha NSE symbols."""
+    if not symbol:
+        return ""
+    clean = str(symbol).strip().upper()
+    if clean in SYMBOL_MAP:
+        return SYMBOL_MAP[clean]
+    return clean
+
 
 class KiteHandler(BaseDataHandler):
     """
@@ -182,7 +208,7 @@ class KiteHandler(BaseDataHandler):
             KiteDataError:      If the symbol is invalid or the API errors.
             KiteRateLimitError: If the API rate limit is exceeded.
         """
-        # Quick token check (no API call) — avoids rate limit from repeated profile() calls
+        symbol = normalize_symbol(symbol)
         if not self._access_token:
             raise KiteAuthError(
                 "KITE_ACCESS_TOKEN is not set. Run login_flow() first."
@@ -261,7 +287,7 @@ class KiteHandler(BaseDataHandler):
             KiteDataError:      If the symbol is invalid or the API errors.
             KiteRateLimitError: If the API rate limit is exceeded.
         """
-        # Quick token check (no API call) — avoids rate limit
+        symbol = normalize_symbol(symbol)
         if not self._access_token:
             raise KiteAuthError(
                 "KITE_ACCESS_TOKEN is not set. Run login_flow() first."
@@ -433,6 +459,7 @@ class KiteHandler(BaseDataHandler):
         Raises:
             KiteDataError: If the symbol is not found on NSE.
         """
+        symbol = normalize_symbol(symbol)
         # Fast path — cache already populated
         if self._instrument_cache:
             token = self._instrument_cache.get(symbol)

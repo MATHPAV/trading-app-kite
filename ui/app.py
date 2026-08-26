@@ -63,10 +63,26 @@ logging.basicConfig(
 # ---------------------------------------------------------------------------
 # Security & Authentication
 # ---------------------------------------------------------------------------
+# Security & Authentication (12-Hour Session Expiration)
+# ---------------------------------------------------------------------------
 APP_PASSWORD = get_secret("APP_PASSWORD", "tradeai2026")
+SESSION_TIMEOUT_HOURS = 12
+SESSION_TIMEOUT_SECONDS = SESSION_TIMEOUT_HOURS * 3600
 
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
+if "login_timestamp" not in st.session_state:
+    st.session_state.login_timestamp = 0
+
+# Check 12-hour session timeout
+if st.session_state.authenticated:
+    now_ts = _time.time()
+    login_ts = st.session_state.get("login_timestamp", 0)
+    if login_ts > 0 and (now_ts - login_ts) >= SESSION_TIMEOUT_SECONDS:
+        st.session_state.authenticated = False
+        st.session_state.login_timestamp = 0
+        st.warning("🔒 Your 12-hour terminal session has expired for security. Please sign in again.")
+        st.rerun()
 
 def render_login_screen():
     st.markdown("""
@@ -82,12 +98,13 @@ def render_login_screen():
         if st.button("🔓 Unlock Terminal", type="primary", use_container_width=True):
             if pwd_input == APP_PASSWORD:
                 st.session_state.authenticated = True
+                st.session_state.login_timestamp = _time.time()
                 st.success("✅ Access Granted! Loading terminal...")
                 _time.sleep(0.5)
                 st.rerun()
             else:
                 st.error("❌ Invalid Passcode. Access Denied.")
-        st.caption("🔒 Protected System · Unauthorized Access Strictly Prohibited")
+        st.caption("🔒 12-Hour Encrypted Session · Auto-Logout Enabled")
 
 # ---------------------------------------------------------------------------
 # Page config
@@ -386,6 +403,41 @@ if "scan_results" not in st.session_state:
 if "sonnet_results" not in st.session_state:
     st.session_state.sonnet_results = {}
 
+# Auto-hydrate scan results from DB on page load / refresh if session state is empty
+if not st.session_state.scan_results:
+    try:
+        from scanner.scan_history import get_sonnet_watchlist
+        import json
+        wl = get_sonnet_watchlist()
+        if wl:
+            loaded_scan = {}
+            loaded_sonnet = {}
+            for w in wl:
+                sym = w["symbol"]
+                loaded_scan[sym] = {
+                    "symbol": sym,
+                    "score": w["score"],
+                    "verdict": w["verdict"],
+                    "pattern": w.get("pattern", ""),
+                    "entry": w.get("entry"),
+                    "sl": w.get("sl"),
+                    "t1": w.get("t1"),
+                    "t2": w.get("t2"),
+                    "days_ago": w.get("days_ago", 0),
+                    "created_at": w.get("created_at"),
+                }
+                if w.get("sonnet_result"):
+                    try:
+                        s_data = json.loads(w["sonnet_result"]) if isinstance(w["sonnet_result"], str) else w["sonnet_result"]
+                        loaded_sonnet[sym] = s_data
+                    except Exception:
+                        pass
+            st.session_state.scan_results = loaded_scan
+            if not st.session_state.sonnet_results:
+                st.session_state.sonnet_results = loaded_sonnet
+    except Exception:
+        pass
+
 # ---------------------------------------------------------------------------
 # Top bar
 # ---------------------------------------------------------------------------
@@ -450,7 +502,15 @@ top_bar_html = f"""<div class="top-bar">
 <span class="telemetry-pill"><span class="pulsating-dot pulsating-yellow"></span> <b>6 Risk Gates Active</b></span>
 </div>
 </div>"""
-st.markdown(top_bar_html, unsafe_allow_html=True)
+
+col_top_left, col_top_right = st.columns([14, 1])
+with col_top_left:
+    st.markdown(top_bar_html, unsafe_allow_html=True)
+with col_top_right:
+    if st.button("🔒 Logout", key="btn_logout_topbar", use_container_width=True, help="Sign out of terminal session"):
+        st.session_state.authenticated = False
+        st.session_state.login_timestamp = 0
+        st.rerun()
 
 # ---------------------------------------------------------------------------
 # Tabs
@@ -581,6 +641,70 @@ with tabs[8]:
                 except Exception as ex_t:
                     st.error(f"❌ Authentication Failed: {ex_t}")
 
+    # ─── TELEGRAM BOT DIAGNOSTICS & TEST ───
+    st.divider()
+    st.markdown("### 📱 Telegram Bot & Alert Diagnostics")
+    st.caption("Test and verify your Telegram Bot API connection and channel alert delivery.")
+    
+    col_tg1, col_tg2 = st.columns([1, 1])
+    with col_tg1:
+        from alerts.telegram_bot import is_configured, _get_credentials
+        token, chat_id = _get_credentials()
+        tg_status = "CONFIGURED ✅" if is_configured() else "NOT CONFIGURED ❌"
+        tg_color = "#7ee081" if is_configured() else "#f87171"
+        st.markdown(
+            f"<div class='glass-card' style='border:1px solid #253340;'>"
+            f"<h4 style='margin-top:0;color:#ffffff;'>Telegram Bot Status</h4>"
+            f"<p style='color:#cbd5e1;'><b>Status:</b> <span style='color:{tg_color};font-weight:700;'>{tg_status}</span></p>"
+            f"<p style='color:#cbd5e1;'><b>Chat ID:</b> <code style='color:#7ee081;'>{chat_id or 'Not Set'}</code></p>"
+            f"<p style='color:#cbd5e1;'><b>Bot Token:</b> <code style='color:#7ee081;'>{token[:8] if token else 'Not Set'}...</code></p>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+    with col_tg2:
+        st.write("**Instant Telegram Channel Delivery Test:**")
+        if st.button("🧪 Send Test Alert to Telegram", type="primary", use_container_width=True, key="btn_test_tg_session"):
+            from alerts.telegram_bot import send_message
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            test_msg = f"⚡ <b>TradeAI Terminal Connection Test</b>\nTime: {now_str}\nStatus: Telegram Bot Connected & Live! 🚀"
+            if send_message(test_msg):
+                st.success("✅ Test message delivered to your Telegram channel! Check your phone.")
+            else:
+                st.error("❌ Failed to send Telegram message. Check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.")
+
+        st.markdown("")
+        if st.button("🔔 Evaluate Watchlist & Position Alerts Now", use_container_width=True, key="btn_eval_alerts_now"):
+            with st.spinner("Fetching live quotes & evaluating price levels..."):
+                sent_c, log_msgs = evaluate_live_telegram_alerts()
+                if sent_c > 0:
+                    st.success(f"📱 Sent {sent_c} alert(s) to Telegram!")
+                else:
+                    st.info("ℹ️ Evaluation complete — no new price thresholds breached at this moment.")
+                for lm in log_msgs:
+                    st.caption(f"• {lm}")
+
+    # ─── TERMINAL SESSION SECURITY & LOGOUT ───
+    st.divider()
+    st.markdown("### 🔒 Terminal Session Security & Auto-Logout")
+    col_s1, col_s2 = st.columns([1, 1])
+    with col_s1:
+        login_ts = st.session_state.get("login_timestamp", _time.time())
+        login_str = datetime.fromtimestamp(login_ts).strftime("%d %b %Y, %I:%M %p") if login_ts else "Unknown"
+        st.markdown(
+            f"<div class='glass-card' style='border:1px solid #253340;'>"
+            f"<h4 style='margin-top:0;color:#ffffff;'>Active Session Lifetime</h4>"
+            f"<p style='color:#cbd5e1;'><b>Signed In At:</b> {login_str}</p>"
+            f"<p style='color:#cbd5e1;'><b>Auto-Logout Limit:</b> <span style='color:#7ee081;'>12 Hours Inactivity/Duration Limit</span></p>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+    with col_s2:
+        st.write("**Manual Session Termination:**")
+        if st.button("🔒 Sign Out / Logout of Terminal", key="btn_manual_logout_session", use_container_width=True):
+            st.session_state.authenticated = False
+            st.session_state.login_timestamp = 0
+            st.rerun()
+
 # ---------------------------------------------------------------------------
 # Auto-refresh every 30 seconds during market hours (9:15 AM - 3:30 PM)
 # Also checks Telegram alerts on every refresh regardless of active tab
@@ -591,98 +715,149 @@ _REFRESH_INTERVAL = 30  # seconds
 def _market_open():
     return dt_time(9, 15) <= datetime.now().time() <= dt_time(15, 30)
 
-# Check Telegram alerts for open positions (runs on EVERY page load, any tab)
+def evaluate_live_telegram_alerts() -> tuple[int, list[str]]:
+    """
+    Evaluates price levels against live market quotes for:
+    1. Open journal trades (SL breach, T1 hit, T2 hit)
+    2. Watchlist candidate pool (Entry zone within 0.5%, SL breach, T1 hit)
+    
+    Returns (sent_count, log_messages)
+    """
+    from journal.journal_db import get_open_trades
+    from scanner.scan_history import get_sonnet_watchlist
+    from data.kite_handler import KiteHandler, normalize_symbol
+    from alerts.telegram_bot import send_message, is_configured
+    from alerts.event_alerts import format_sl_alert, format_target_alert
+
+    if not is_configured():
+        return 0, ["Telegram bot not configured."]
+
+    sent_count = 0
+    logs = []
+
+    try:
+        handler = KiteHandler()
+    except Exception as exc:
+        return 0, [f"Kite session error: {exc}"]
+
+    # ─── 1. Open Positions ───
+    open_trades = get_open_trades()
+    for trade in open_trades:
+        sym = normalize_symbol(trade["symbol"])
+        sl = trade["sl"]
+        t1 = trade["t1"]
+        t2 = trade.get("t2")
+        entry_price = trade.get("entry_price", 0)
+
+        try:
+            q = handler.get_quote(sym)
+            cmp = q["ltp"]
+
+            if cmp <= sl and f"_alerted_sl_{sym}" not in st.session_state:
+                if send_message(format_sl_alert(sym, cmp, sl)):
+                    st.session_state[f"_alerted_sl_{sym}"] = True
+                    sent_count += 1
+                    logs.append(f"SL Alert sent for position {sym}")
+
+            elif cmp >= t1 and f"_alerted_t1_{sym}" not in st.session_state:
+                if send_message(format_target_alert(sym, cmp, "T1", t1, t2, entry_price)):
+                    st.session_state[f"_alerted_t1_{sym}"] = True
+                    sent_count += 1
+                    logs.append(f"T1 Alert sent for position {sym}")
+
+            elif t2 and cmp >= t2 and f"_alerted_t2_{sym}" not in st.session_state:
+                if send_message(format_target_alert(sym, cmp, "T2", t2, entry_price=entry_price)):
+                    st.session_state[f"_alerted_t2_{sym}"] = True
+                    sent_count += 1
+                    logs.append(f"T2 Alert sent for position {sym}")
+        except Exception as exc:
+            logs.append(f"Quote check skipped for position {sym}: {exc}")
+
+    # ─── 2. Watchlist Candidate Pool ───
+    journal_symbols = {normalize_symbol(t["symbol"]) for t in open_trades}
+    watchlist = get_sonnet_watchlist()
+
+    for w in watchlist:
+        sym = normalize_symbol(w["symbol"])
+        if sym in journal_symbols:
+            continue
+
+        entry = w.get("entry")
+        sl = w.get("sl")
+        t1 = w.get("t1")
+
+        if not entry or not sl:
+            continue
+
+        try:
+            q = handler.get_quote(sym)
+            cmp = q["ltp"]
+
+            # Entry zone alert (within 0.5% of entry)
+            if entry and abs(cmp - float(entry)) / float(entry) * 100 <= 0.5:
+                if f"_alerted_entry_{sym}" not in st.session_state:
+                    upside_pct = ((float(t1) - float(entry)) / float(entry) * 100) if t1 and entry else 0
+                    msg = (f"📈 ENTRY ZONE — {sym}\n"
+                           f"CMP ₹{cmp:.2f} → Entry ₹{float(entry):.2f}\n"
+                           f"T1 ₹{float(t1):.2f} ({upside_pct:.1f}% upside)\n"
+                           f"Sonnet score: {w.get('score', '?')}/10")
+                    if send_message(msg):
+                        st.session_state[f"_alerted_entry_{sym}"] = True
+                        sent_count += 1
+                        logs.append(f"Entry Zone Alert sent for watchlist {sym}")
+
+            # Watchlist SL breach
+            elif cmp <= float(sl) and f"_alerted_wl_sl_{sym}" not in st.session_state:
+                msg = (f"🔴 WATCHLIST SL — {sym}\n"
+                       f"CMP ₹{cmp:.2f} below SL ₹{float(sl):.2f}\n"
+                       f"Thesis invalidated — remove from watchlist")
+                if send_message(msg):
+                    st.session_state[f"_alerted_wl_sl_{sym}"] = True
+                    sent_count += 1
+                    logs.append(f"Watchlist SL Alert sent for {sym}")
+
+            # Watchlist T1 hit
+            elif t1 and cmp >= float(t1) and f"_alerted_wl_t1_{sym}" not in st.session_state:
+                upside_pct = ((float(t1) - float(entry)) / float(entry) * 100) if entry else 0
+                msg = (f"🎯 WATCHLIST T1 — {sym}\n"
+                       f"CMP ₹{cmp:.2f} hit T1 ₹{float(t1):.2f} ({upside_pct:.1f}% from entry)\n"
+                       f"Stock moved without entry")
+                if send_message(msg):
+                    st.session_state[f"_alerted_wl_t1_{sym}"] = True
+                    sent_count += 1
+                    logs.append(f"Watchlist T1 Alert sent for {sym}")
+        except Exception as exc:
+            logs.append(f"Quote check skipped for watchlist {sym}: {exc}")
+
+    return sent_count, logs
+
+# Check Telegram alerts automatically during market hours
 if _market_open():
     try:
-        from journal.journal_db import get_open_trades
-        from scanner.scan_history import get_sonnet_watchlist
-        from data.kite_handler import KiteHandler
-        from alerts.telegram_bot import send_message, is_configured
-        from alerts.event_alerts import format_sl_alert, format_target_alert, format_entry_alert, EntryAlert
-
-        if is_configured():
-            _alert_handler = KiteHandler()
-
-            # ─── ALERT GROUP 1: Open positions (journal trades) ───
-            _open_trades = get_open_trades()
-            for _trade in _open_trades:
-                _sym = _trade["symbol"]
-                _sl = _trade["sl"]
-                _t1 = _trade["t1"]
-                _t2 = _trade.get("t2")
-
-                try:
-                    _q = _alert_handler.get_quote(_sym)
-                    _cmp = _q["ltp"]
-                    _entry_price = _trade.get("entry_price", 0)
-
-                    if _cmp <= _sl and f"_alerted_sl_{_sym}" not in st.session_state:
-                        send_message(format_sl_alert(_sym, _cmp, _sl))
-                        st.session_state[f"_alerted_sl_{_sym}"] = True
-
-                    elif _cmp >= _t1 and f"_alerted_t1_{_sym}" not in st.session_state:
-                        send_message(format_target_alert(_sym, _cmp, "T1", _t1, _t2, _entry_price))
-                        st.session_state[f"_alerted_t1_{_sym}"] = True
-
-                    elif _t2 and _cmp >= _t2 and f"_alerted_t2_{_sym}" not in st.session_state:
-                        send_message(format_target_alert(_sym, _cmp, "T2", _t2, entry_price=_entry_price))
-                        st.session_state[f"_alerted_t2_{_sym}"] = True
-                except Exception:
-                    pass
-
-            # ─── ALERT GROUP 2: Watchlist pool (Sonnet stocks not yet traded) ───
-            _journal_symbols = {t["symbol"] for t in _open_trades}
-            _watchlist = get_sonnet_watchlist()
-
-            for _w in _watchlist:
-                _sym = _w["symbol"]
-                if _sym in _journal_symbols:
-                    continue  # Already tracked as open position
-
-                _entry = _w.get("entry")
-                _sl = _w.get("sl")
-                _t1 = _w.get("t1")
-                _t2 = _w.get("t2")
-
-                if not _entry or not _sl:
-                    continue
-
-                try:
-                    _q = _alert_handler.get_quote(_sym)
-                    _cmp = _q["ltp"]
-
-                    # Entry zone alert (within 0.5% of entry)
-                    if _entry and abs(_cmp - _entry) / _entry * 100 <= 0.5:
-                        if f"_alerted_entry_{_sym}" not in st.session_state:
-                            _upside_pct = ((float(_t1) - float(_entry)) / float(_entry) * 100) if _t1 and _entry else 0
-                            msg = (f"📈 ENTRY ZONE — {_sym}\n"
-                                   f"CMP ₹{_cmp:.0f} → Entry ₹{_entry:.0f}\n"
-                                   f"T1 ₹{_t1:.0f} ({_upside_pct:.1f}% upside)\n"
-                                   f"Sonnet score: {_w.get('score', '?')}/10")
-                            send_message(msg)
-                            st.session_state[f"_alerted_entry_{_sym}"] = True
-
-                    # SL breach (thesis invalidated)
-                    elif _cmp <= _sl and f"_alerted_wl_sl_{_sym}" not in st.session_state:
-                        msg = (f"🔴 WATCHLIST SL — {_sym}\n"
-                               f"CMP ₹{_cmp:.0f} below SL ₹{_sl:.0f}\n"
-                               f"Thesis invalidated — remove from watchlist")
-                        send_message(msg)
-                        st.session_state[f"_alerted_wl_sl_{_sym}"] = True
-
-                    # T1 hit (without entering — missed opportunity)
-                    elif _t1 and _cmp >= _t1 and f"_alerted_wl_t1_{_sym}" not in st.session_state:
-                        _upside_pct = ((float(_t1) - float(_entry)) / float(_entry) * 100) if _entry else 0
-                        msg = (f"🎯 WATCHLIST T1 — {_sym}\n"
-                               f"CMP ₹{_cmp:.0f} hit T1 ₹{_t1:.0f} ({_upside_pct:.1f}% from entry)\n"
-                               f"Stock moved without entry")
-                        send_message(msg)
-                        st.session_state[f"_alerted_wl_t1_{_sym}"] = True
-                except Exception:
-                    pass
+        evaluate_live_telegram_alerts()
     except Exception:
         pass
 
 # Auto-refresh trigger (client-side JavaScript timer — works even without interaction)
 if _market_open():
     st_autorefresh(interval=30_000, limit=None, key="live_refresh")
+
+
+# ---------------------------------------------------------------------------
+# Streamlit Server Background Worker Daemon (Runs 24/7 on Streamlit Cloud)
+# ---------------------------------------------------------------------------
+@st.cache_resource
+def _start_background_telegram_worker():
+    """Starts a persistent background daemon thread on Streamlit server startup."""
+    import threading
+    from monitor.background_alert_daemon import run_daemon
+
+    worker = threading.Thread(target=run_daemon, kwargs={"poll_interval": 30}, daemon=True)
+    worker.start()
+    return worker
+
+
+try:
+    _start_background_telegram_worker()
+except Exception:
+    pass

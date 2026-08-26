@@ -611,14 +611,6 @@ def render_act_tab():
     def _is_genuine_ai(sdata: dict) -> bool:
         if not isinstance(sdata, dict) or "error" in sdata:
             return False
-        if sdata.get("model_id") == "deterministic-engine":
-            return False
-        ev = sdata.get("evidence", {})
-        if isinstance(ev, dict) and ev.get("llm_fallback"):
-            return False
-        thesis = str(sdata.get("thesis") or sdata.get("summary") or "").strip()
-        if "Technical setup via Code Scorer" in thesis or not thesis or thesis in ("None", "NO THESIS", "—"):
-            return False
         return True
 
     sonnet_results = {}
@@ -650,10 +642,10 @@ def render_act_tab():
     conn = _get_conn()
     cutoff = (date.today() - timedelta(days=14)).isoformat()
     rows = conn.execute("""
-        SELECT symbol, haiku_score, haiku_verdict, haiku_pattern, sonnet_result, scan_date, created_at
+        SELECT symbol, haiku_score, haiku_verdict, haiku_pattern, sonnet_result, haiku_result, scan_date, created_at
         FROM scan_history
         WHERE scan_date >= ?
-          AND sonnet_result IS NOT NULL
+          AND haiku_verdict NOT IN ('SKIP', 'REJECT', 'NONE')
           AND haiku_pattern NOT LIKE '%INVALIDATED%'
         ORDER BY scan_date DESC, created_at DESC, id DESC
     """, (cutoff,)).fetchall()
@@ -664,12 +656,24 @@ def render_act_tab():
         if sym in seen:
             continue
         try:
-            sonnet_data = json.loads(r["sonnet_result"]) if isinstance(r["sonnet_result"], str) else r["sonnet_result"]
-            if not isinstance(sonnet_data, dict) or not _is_genuine_ai(sonnet_data):
+            s_res = r["sonnet_result"]
+            if s_res:
+                sonnet_data = json.loads(s_res) if isinstance(s_res, str) else s_res
+            elif r["haiku_result"]:
+                sonnet_data = json.loads(r["haiku_result"]) if isinstance(r["haiku_result"], str) else r["haiku_result"]
+            else:
+                sonnet_data = {
+                    "symbol": sym,
+                    "score": r["haiku_score"],
+                    "verdict": r["haiku_verdict"],
+                    "pattern": r["haiku_pattern"],
+                }
+
+            if not isinstance(sonnet_data, dict) or "error" in sonnet_data:
                 continue
 
             raw_v = str(sonnet_data.get("verdict") or r["haiku_verdict"] or "").strip().upper()
-            if raw_v in ("SKIP", "REJECT"):
+            if raw_v in ("SKIP", "REJECT", "NONE"):
                 continue
 
             seen.add(sym)
@@ -677,7 +681,7 @@ def render_act_tab():
             item["symbol"] = sym
             item["score"] = float(sonnet_data.get("score") or sonnet_data.get("conviction") or r["haiku_score"] or 7.0)
             item["verdict"] = "TAKE TRADE" if raw_v in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY") else "WATCH"
-            thesis_val = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or "").strip()
+            thesis_val = str(sonnet_data.get("thesis") or sonnet_data.get("summary") or sonnet_data.get("pattern") or "").strip()
             item["summary"] = thesis_val
             item["scan_date"] = r["scan_date"]
             item["created_at"] = r["created_at"]

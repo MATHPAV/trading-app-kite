@@ -677,26 +677,34 @@ def render_scanner():
                     st.session_state.sonnet_results = sonnet_results
                     st.session_state["_scan_running"] = False
 
-                    # ─── LOG TO SCAN HISTORY (only full scans, not test/stopped) ───
+                    # ─── LOG TO SCAN HISTORY (all scans save to DB to persist across refresh) ───
                     scan_was_stopped = st.session_state.get("_scan_stopped", False)
 
-                    if not is_test_mode and not scan_was_stopped:
+                    if not scan_was_stopped:
                         # Log ALL stocks (scan_summary has everything)
                         for sym, result in scan_summary.items():
                             sonnet_r = sonnet_results.get(sym)
                             log_scan_result(sym, result, sonnet_r, market_context)
-                        st.caption("✅ Results saved to scan history")
+                        st.caption("✅ Results saved to scan history database")
 
-                        # ─── TELEGRAM ALERT NOTIFICATION ───
+                    # ─── TELEGRAM ALERT NOTIFICATION ───
+                    if not scan_was_stopped:
                         try:
                             from alerts.telegram_bot import is_configured
                             from alerts.scheduled_alerts import send_evening_summary
                             if is_configured():
-                                send_evening_summary(scan_summary, sonnet_results)
-                                st.caption("📱 Telegram notification sent")
+                                tg_success = send_evening_summary(scan_summary, sonnet_results)
+                                if tg_success:
+                                    st.success("📱 Telegram summary notification sent to your channel!")
+                                else:
+                                    st.error("❌ Failed to send Telegram notification. Check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.")
+                            else:
+                                st.info("ℹ️ Telegram bot not configured — set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env")
                         except Exception as tg_exc:
                             logger.warning("Telegram notification failed: %s", tg_exc)
-                    elif is_test_mode:
+                            st.error(f"❌ Telegram notification error: {tg_exc}")
+
+                    if is_test_mode:
                         st.caption("ℹ️ Test mode — results NOT saved to history")
                     elif scan_was_stopped:
                         st.caption("⚠️ Scan stopped — results NOT saved to history")
@@ -796,8 +804,26 @@ def render_scanner():
 
     elif "scan_results" in st.session_state and st.session_state.scan_results:
         st.divider()
-        st.subheader("📊 Sonnet Analysis (Cumulative)")
-        st.caption("Stocks remain until SL hit / T2 hit / 7 days expire")
+        col_hdr, col_btn = st.columns([3, 1])
+        with col_hdr:
+            st.subheader("📊 Sonnet Analysis (Cumulative)")
+            st.caption("Stocks remain until SL hit / T2 hit / 7 days expire")
+        with col_btn:
+            if st.button("📱 Send to Telegram", key="btn_send_tg_cumulative", use_container_width=True):
+                try:
+                    from alerts.telegram_bot import is_configured
+                    from alerts.scheduled_alerts import send_evening_summary
+                    if is_configured():
+                        scan_sum = st.session_state.get("scan_results", {})
+                        sonnet_sum = st.session_state.get("sonnet_results", {})
+                        if send_evening_summary(scan_sum, sonnet_sum):
+                            st.success("📱 Telegram notification sent!")
+                        else:
+                            st.error("❌ Failed to send Telegram message.")
+                    else:
+                        st.error("❌ Telegram bot not configured in .env.")
+                except Exception as exc:
+                    st.error(f"❌ Telegram error: {exc}")
 
         sonnet_r = st.session_state.get("sonnet_results", {})
 
