@@ -1,10 +1,10 @@
 ---
-heading: eLearnmarkets Complete Guide to Technical Indicators & Oscillators
+heading: Complete Technical Indicators & Oscillators Guide
 category: technical
-source: eLearnmarkets Technical Indicators Guide
+source: Technical Indicators Reference
 ---
 
-# eLearnmarkets Technical Indicators & Oscillators Knowledge Base
+# Technical Indicators & Oscillators Guide
 
 ## Unit 1: Introduction to Indicators & Oscillators
 - **Definition**: Technical indicators are mathematical calculations based on historical price, volume, and open interest to forecast the direction of financial securities.
