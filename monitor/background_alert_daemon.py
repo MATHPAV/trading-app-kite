@@ -75,6 +75,19 @@ def evaluate_alerts(handler: KiteHandler) -> int:
                         sent_count += 1
                         logger.info("🚨 Open Position SL Alert dispatched for %s (CMP: ₹%.2f, SL: ₹%.2f)", sym, cmp, sl)
 
+                # Target 1 Approaching Alert (within 1.0% of T1)
+                dist_t1_pct = ((t1 - cmp) / t1 * 100) if t1 else 999
+                if 0 <= dist_t1_pct <= 1.0 and f"t1_near_{sym}" not in _FIRED_ALERTS:
+                    from sector_map import get_sector
+                    sector = get_sector(sym)
+                    msg = (f"🎯 <b>TARGET 1 APPROACHING — {sym}</b> [{sector}]\n"
+                           f"CMP ₹{cmp:.2f} is within {dist_t1_pct:.2f}% of Target 1 ₹{t1:.2f}\n"
+                           f"Action: Prepare to book 50% partial profits / trail SL to cost.")
+                    if send_message(msg):
+                        _FIRED_ALERTS.add(f"t1_near_{sym}")
+                        sent_count += 1
+                        logger.info("🎯 Target 1 Approaching Alert dispatched for %s", sym)
+
                 # Target 1 Hit Alert
                 elif cmp >= t1 and f"t1_{sym}" not in _FIRED_ALERTS:
                     msg = format_target_alert(sym, cmp, "T1", t1, t2, entry_price)
@@ -83,13 +96,26 @@ def evaluate_alerts(handler: KiteHandler) -> int:
                         sent_count += 1
                         logger.info("🎯 Open Position T1 Alert dispatched for %s (CMP: ₹%.2f, T1: ₹%.2f)", sym, cmp, t1)
 
-                # Target 2 Hit Alert
-                elif t2 and cmp >= t2 and f"t2_{sym}" not in _FIRED_ALERTS:
-                    msg = format_target_alert(sym, cmp, "T2", t2, entry_price=entry_price)
-                    if send_message(msg):
-                        _FIRED_ALERTS.add(f"t2_{sym}")
-                        sent_count += 1
-                        logger.info("🎯 Open Position T2 Alert dispatched for %s (CMP: ₹%.2f, T2: ₹%.2f)", sym, cmp, t2)
+                # Target 2 Approaching / Hit Alerts
+                if t2:
+                    dist_t2_pct = ((t2 - cmp) / t2 * 100) if t2 else 999
+                    if 0 <= dist_t2_pct <= 1.0 and f"t2_near_{sym}" not in _FIRED_ALERTS:
+                        from sector_map import get_sector
+                        sector = get_sector(sym)
+                        msg = (f"🎯 <b>TARGET 2 APPROACHING — {sym}</b> [{sector}]\n"
+                               f"CMP ₹{cmp:.2f} is within {dist_t2_pct:.2f}% of Target 2 ₹{t2:.2f}\n"
+                               f"Action: Prepare for final exit.")
+                        if send_message(msg):
+                            _FIRED_ALERTS.add(f"t2_near_{sym}")
+                            sent_count += 1
+                            logger.info("🎯 Target 2 Approaching Alert dispatched for %s", sym)
+
+                    elif cmp >= t2 and f"t2_{sym}" not in _FIRED_ALERTS:
+                        msg = format_target_alert(sym, cmp, "T2", t2, entry_price=entry_price)
+                        if send_message(msg):
+                            _FIRED_ALERTS.add(f"t2_{sym}")
+                            sent_count += 1
+                            logger.info("🎯 Open Position T2 Alert dispatched for %s (CMP: ₹%.2f, T2: ₹%.2f)", sym, cmp, t2)
             except Exception as exc:
                 logger.debug("Quote failed for open trade %s: %s", sym, exc)
     except Exception as exc:

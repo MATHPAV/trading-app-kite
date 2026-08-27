@@ -690,14 +690,29 @@ with tabs[8]:
         )
     with col_tg2:
         st.write("**Instant Telegram Channel Delivery Test:**")
-        if st.button("🧪 Send Test Alert to Telegram", type="primary", use_container_width=True, key="btn_test_tg_session"):
-            from alerts.telegram_bot import send_message
-            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            test_msg = f"⚡ <b>TradeAI Terminal Connection Test</b>\nTime: {now_str}\nStatus: Telegram Bot Connected & Live! 🚀"
-            if send_message(test_msg):
-                st.success("✅ Test message delivered to your Telegram channel! Check your phone.")
-            else:
-                st.error("❌ Failed to send Telegram message. Check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.")
+        col_tgb1, col_tgb2 = st.columns(2)
+        with col_tgb1:
+            if st.button("🧪 Send Test Alert to Telegram", type="primary", use_container_width=True, key="btn_test_tg_session"):
+                from alerts.telegram_bot import send_message
+                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                test_msg = f"⚡ <b>TradeAI Terminal Connection Test</b>\nTime: {now_str}\nStatus: Telegram Bot Connected & Live! 🚀"
+                if send_message(test_msg):
+                    st.success("✅ Test connection delivered to Telegram!")
+                else:
+                    st.error("❌ Failed to send Telegram message.")
+
+        with col_tgb2:
+            if st.button("🎯 Test Target & SL Alert Msg", use_container_width=True, key="btn_test_target_alert"):
+                from alerts.telegram_bot import send_message
+                from alerts.event_alerts import format_target_alert, format_sl_alert
+                msg_target = format_target_alert("RELIANCE", 2650.0, "T1", 2650.0, 2750.0, 2500.0)
+                msg_sl = format_sl_alert("TATASTEEL", 145.0, 148.0)
+                res1 = send_message(msg_target)
+                res2 = send_message(msg_sl)
+                if res1 and res2:
+                    st.success("🎯 Sample Target 1 & SL alert notifications sent to Telegram!")
+                else:
+                    st.error("❌ Failed to dispatch sample target alert to Telegram.")
 
         st.markdown("")
         if st.button("🔔 Evaluate Watchlist & Position Alerts Now", use_container_width=True, key="btn_eval_alerts_now"):
@@ -786,17 +801,43 @@ def evaluate_live_telegram_alerts() -> tuple[int, list[str]]:
                     sent_count += 1
                     logs.append(f"SL Alert sent for position {sym}")
 
+            # Target 1 Approaching (within 1.0% of T1)
+            dist_t1_pct = ((t1 - cmp) / t1 * 100) if t1 else 999
+            if 0 <= dist_t1_pct <= 1.0 and f"_alerted_t1_near_{sym}" not in st.session_state:
+                from sector_map import get_sector
+                sec = get_sector(sym)
+                msg = (f"🎯 <b>TARGET 1 APPROACHING — {sym}</b> [{sec}]\n"
+                       f"CMP ₹{cmp:.2f} is within {dist_t1_pct:.2f}% of Target 1 ₹{t1:.2f}\n"
+                       f"Action: Prepare to book 50% partial profits / trail SL to cost.")
+                if send_message(msg):
+                    st.session_state[f"_alerted_t1_near_{sym}"] = True
+                    sent_count += 1
+                    logs.append(f"Target 1 Approaching Alert sent for position {sym}")
+
             elif cmp >= t1 and f"_alerted_t1_{sym}" not in st.session_state:
                 if send_message(format_target_alert(sym, cmp, "T1", t1, t2, entry_price)):
                     st.session_state[f"_alerted_t1_{sym}"] = True
                     sent_count += 1
-                    logs.append(f"T1 Alert sent for position {sym}")
+                    logs.append(f"T1 Hit Alert sent for position {sym}")
 
-            elif t2 and cmp >= t2 and f"_alerted_t2_{sym}" not in st.session_state:
-                if send_message(format_target_alert(sym, cmp, "T2", t2, entry_price=entry_price)):
-                    st.session_state[f"_alerted_t2_{sym}"] = True
-                    sent_count += 1
-                    logs.append(f"T2 Alert sent for position {sym}")
+            if t2:
+                dist_t2_pct = ((t2 - cmp) / t2 * 100) if t2 else 999
+                if 0 <= dist_t2_pct <= 1.0 and f"_alerted_t2_near_{sym}" not in st.session_state:
+                    from sector_map import get_sector
+                    sec = get_sector(sym)
+                    msg = (f"🎯 <b>TARGET 2 APPROACHING — {sym}</b> [{sec}]\n"
+                           f"CMP ₹{cmp:.2f} is within {dist_t2_pct:.2f}% of Target 2 ₹{t2:.2f}\n"
+                           f"Action: Prepare for final exit.")
+                    if send_message(msg):
+                        st.session_state[f"_alerted_t2_near_{sym}"] = True
+                        sent_count += 1
+                        logs.append(f"Target 2 Approaching Alert sent for position {sym}")
+
+                elif cmp >= t2 and f"_alerted_t2_{sym}" not in st.session_state:
+                    if send_message(format_target_alert(sym, cmp, "T2", t2, entry_price=entry_price)):
+                        st.session_state[f"_alerted_t2_{sym}"] = True
+                        sent_count += 1
+                        logs.append(f"T2 Hit Alert sent for position {sym}")
         except Exception as exc:
             logs.append(f"Quote check skipped for position {sym}: {exc}")
 
