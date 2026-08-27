@@ -41,6 +41,7 @@ def send_message(text: str) -> bool:
 
     Returns True on success, False on any failure. Never raises.
     Falls back to plain text if HTML parsing fails (HTTP 400).
+    Automatically chunks messages exceeding Telegram's 4096 character limit.
     """
     token, chat_id = _get_credentials()
 
@@ -49,29 +50,56 @@ def send_message(text: str) -> bool:
         return False
 
     url = _BASE_URL.format(token=token)
-    payload = {
-        "chat_id": chat_id,
-        "text": text,
-        "parse_mode": "HTML",
-    }
+    max_len = 3900  # Safe buffer below Telegram 4096 char limit
 
-    try:
-        resp = requests.post(url, json=payload, timeout=_TIMEOUT)
-        if resp.status_code == 200 and resp.json().get("ok"):
-            return True
+    if len(text) <= max_len:
+        chunks = [text]
+    else:
+        # Split text into chunks at line breaks
+        chunks = []
+        current_chunk = []
+        current_len = 0
 
-        # Fallback: if HTML parsing fails (status=400), send as plain text
-        if resp.status_code == 400:
-            payload_plain = {
-                "chat_id": chat_id,
-                "text": text,
-            }
-            resp_plain = requests.post(url, json=payload_plain, timeout=_TIMEOUT)
-            if resp_plain.status_code == 200 and resp_plain.json().get("ok"):
-                return True
+        for line in text.split("\n"):
+            if current_len + len(line) + 1 > max_len:
+                if current_chunk:
+                    chunks.append("\n".join(current_chunk))
+                current_chunk = [line]
+                current_len = len(line)
+            else:
+                current_chunk.append(line)
+                current_len += len(line) + 1
 
-        logger.warning("Telegram send failed: status=%d", resp.status_code)
-        return False
-    except Exception as exc:
-        logger.warning("Telegram send failed: %s", exc)
-        return False
+        if current_chunk:
+            chunks.append("\n".join(current_chunk))
+
+    overall_success = True
+    for chunk in chunks:
+        payload = {
+            "chat_id": chat_id,
+            "text": chunk,
+            "parse_mode": "HTML",
+        }
+
+        try:
+            resp = requests.post(url, json=payload, timeout=_TIMEOUT)
+            if resp.status_code == 200 and resp.json().get("ok"):
+                continue
+
+            # Fallback: if HTML parsing fails (status=400), send as plain text
+            if resp.status_code == 400:
+                payload_plain = {
+                    "chat_id": chat_id,
+                    "text": chunk,
+                }
+                resp_plain = requests.post(url, json=payload_plain, timeout=_TIMEOUT)
+                if resp_plain.status_code == 200 and resp_plain.json().get("ok"):
+                    continue
+
+            logger.warning("Telegram send failed: status=%d", resp.status_code)
+            overall_success = False
+        except Exception as exc:
+            logger.warning("Telegram send failed: %s", exc)
+            overall_success = False
+
+    return overall_success
