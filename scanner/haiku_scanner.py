@@ -478,7 +478,7 @@ def scan_all(
 
     def _scan_one(symbol: str) -> tuple[str, dict[str, Any], float]:
         stock_data = stock_data_map[symbol]
-        rag_chunks = rag_retriever.retrieve(stock_data, top_k=3)
+        rag_chunks = rag_retriever.retrieve(stock_data, top_k=5)
 
         # Load personal edge from knowledge.md (self-learning output)
         _personal_edge = personal_edge

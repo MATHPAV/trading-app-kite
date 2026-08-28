@@ -448,7 +448,7 @@ def deep_dive_all(
     def _process_one(symbol: str):
         stock_data = stock_data_map[symbol]
         haiku_result = haiku_results.get(symbol, {})
-        rag_chunks = rag_retriever.retrieve(stock_data, top_k=3) if rag_retriever else []
+        rag_chunks = rag_retriever.retrieve(stock_data, top_k=5) if rag_retriever else []
 
         try:
             res, c = deep_dive(

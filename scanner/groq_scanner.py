@@ -225,7 +225,7 @@ def scan_all(
 
     def _worker(sym_data):
         sym, stock_data = sym_data
-        rag_chunks = rag_retriever.retrieve(stock_data, top_k=3) if rag_retriever else []
+        rag_chunks = rag_retriever.retrieve(stock_data, top_k=5) if rag_retriever else []
         res, _ = scan_single(sym, stock_data, rag_chunks, market_context, _pe)
         return sym, res
 
