@@ -98,7 +98,9 @@ def merge_sonnet_with_gate_payload(
     entry = float(sonnet.get("entry") or gate_payload.get("entry") or gate_payload.get("close") or 0.0)
     sl = float(sonnet.get("sl") or gate_payload.get("sl_anchor") or gate_payload.get("sl") or 0.0)
     t1 = float(sonnet.get("t1") or gate_payload.get("t1") or gate_payload.get("sl_target") or 0.0)
-    t2 = float(sonnet.get("t2") or gate_payload.get("t2") or 0.0)
+    t2 = float(sonnet.get("t2") or gate_payload.get("t2") or gate_payload.get("sl_target_2") or 0.0)
+    if entry > 0 and t1 > 0 and (t2 <= t1 or t2 <= 0):
+        t2 = round(max(t1 * 1.08, entry * 1.15), 2)
     qty = int(gate_payload.get("quantity") or gate_payload.get("sl_quantity") or 0)
     depth_pct = float(gate_payload.get("depth_pct") or gate_payload.get("sl_depth_pct") or 0.0)
     exp_pct = float(gate_payload.get("expectancy_pct") or 0.0)
@@ -130,6 +132,52 @@ def merge_sonnet_with_gate_payload(
         "entry_zone": gate_payload.get("entry_zone"),
     }
 
+    # Structured 5-Tier Executive Breakdown Synthesis
+    bullish_list = sonnet.get("bullish_confirmation")
+    if not bullish_list or not isinstance(bullish_list, list):
+        bullish_list = []
+        ev = sonnet.get("evidence", {}) if isinstance(sonnet.get("evidence"), dict) else {}
+        if ev.get("structure"):
+            bullish_list.append(f"Structure: {ev['structure']}")
+        if ev.get("volume"):
+            bullish_list.append(f"Volume: {ev['volume']}")
+        if ev.get("quadrant_read"):
+            bullish_list.append(f"Quadrant Flow: {ev['quadrant_read']}")
+        if ev.get("resistance"):
+            bullish_list.append(f"Overhead Supply: {ev['resistance']}")
+        if sonnet.get("timeframe_agreement") == "ALIGNED":
+            bullish_list.append("Multi-Timeframe: Daily and Weekly trends aligned with bullish EMA stacks")
+
+    risk_list = sonnet.get("risk_factors")
+    if not risk_list or not isinstance(risk_list, list):
+        risk_list = []
+        sl_plc = sonnet.get("sl_placement", {}) if isinstance(sonnet.get("sl_placement"), dict) else {}
+        if sl_plc.get("reasoning"):
+            assessment_tag = f" ({sl_plc.get('assessment')})" if sl_plc.get("assessment") else ""
+            risk_list.append(f"Stop Placement{assessment_tag}: {sl_plc['reasoning']}")
+        if sonnet.get("resistance_quality") == "BLUE_SKY_NO_RESISTANCE":
+            risk_list.append("Resistance: Price discovery at All-Time Highs with no historical overhead tests")
+        elif sonnet.get("resistance_quality") == "WEAK":
+            risk_list.append("Resistance: Single overhead spike high with weak test confirmation")
+        if sonnet.get("chase_risk_assessment") == "EXTENDED_NO_BASE":
+            risk_list.append("Extension Risk: Move extended >15% over 5 sessions without constructive base")
+
+    actionable_plan = sonnet.get("actionable_plan")
+    if not actionable_plan or not isinstance(actionable_plan, dict):
+        if verdict == "TAKE TRADE":
+            strat = "Take trade at next session open or pullback to entry zone"
+        elif verdict == "WAIT":
+            strat = "Do not chase at open. Wait for constructive pullback to entry zone"
+        else:
+            strat = "Setup disqualified due to structural risk or low conviction"
+        
+        actionable_plan = {
+            "strategy": strat,
+            "execution": f"Position SL anchor at ₹{sl:.2f} ({depth_pct:.1f}% depth)",
+            "profit_taking": f"Book 50% at Target 1 (₹{t1:.2f}), trail SL to cost for Target 2 (₹{t2:.2f})",
+            "invalidation": f"Daily close below ₹{sl:.2f} invalidates trade thesis",
+        }
+
     merged = {
         **gate_payload,
         "symbol": gate_payload.get("symbol", "UNKNOWN"),
@@ -157,6 +205,9 @@ def merge_sonnet_with_gate_payload(
         "sl_placement": sonnet.get("sl_placement", {}),
         "context_read": sonnet.get("context_read", ""),
         "evidence": sonnet.get("evidence", {}),
+        "bullish_confirmation": bullish_list,
+        "risk_factors": risk_list,
+        "actionable_plan": actionable_plan,
         "thesis": thesis_text,
         "summary": summary_text,
         "sonnet_raw": sonnet,

@@ -202,3 +202,42 @@ def test_s6_validator_enforces_contract():
     valid, rule, _ = validate_sonnet_analysis(resp_conv, payload)
     assert valid is False
     assert rule == "CONVICTION_OUT_OF_RANGE"
+
+
+def test_s7_t2_strictly_greater_than_t1_in_payload_and_merge():
+    """
+    S7: Both Sonnet payload builder and merger ensure Target 2 > Target 1 > Entry.
+    """
+    # 1. build_sonnet_payload with high T1
+    stock_data = {
+        "entry": 1000.0,
+        "sl_anchor": 940.0,
+        "sl_target": 1180.0,  # +18% T1
+    }
+    payload = build_sonnet_payload("TEST", stock_data, {}, "BULLISH")
+    assert payload["t1"] == 1180.0
+    assert payload["t2"] > payload["t1"]
+
+    # 2. merge_sonnet_with_gate_payload with missing/smaller T2
+    gate_payload = {
+        "symbol": "TEST",
+        "entry": 1000.0,
+        "sl_anchor": 940.0,
+        "t1": 1180.0,
+        "t2": 1120.0,  # Invalid: T2 < T1
+    }
+    sonnet_resp = {
+        "qualitative_pass": True,
+        "conviction": 8,
+        "direction_contradiction": False,
+        "resistance_quality": "STRONG",
+        "volume_signature": "CONFIRMS",
+        "timeframe_agreement": "ALIGNED",
+        "chase_risk_assessment": "NORMAL_BREAKOUT",
+        "context_read": "Good setup",
+    }
+    merged = merge_sonnet_with_gate_payload(gate_payload, sonnet_resp)
+    assert merged["t1"] == 1180.0
+    assert merged["t2"] > merged["t1"]
+    assert merged["trade_setup"]["t2"] > merged["trade_setup"]["t1"]
+

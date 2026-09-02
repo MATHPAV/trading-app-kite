@@ -391,8 +391,9 @@ def compute_sl(
     depth_preferred = (config.SL_DEPTH_PREFERRED_MIN_PCT <= depth_pct <= config.SL_DEPTH_PREFERRED_MAX_PCT)
     depth_warn = depth_pct > config.SL_DEPTH_HARD_MAX_PCT
 
-    # ─── T1 SELECTION (Structural vs Measured Move / ATR Channel) ───
+    # ─── T1 & T2 SELECTION (Structural vs Measured Move / ATR Channel) ───
     target, t1_source, t1_basis = _select_t1(entry, anchor, atr, nearest_resistance, resistance_levels, df)
+    target_2, t2_source, t2_basis = _select_t2(entry, target, anchor, atr, nearest_resistance, resistance_levels, df)
 
     # Mathematical Expectancy Bar (Rule 4)
     expectancy_bar = config.EXPECTANCY_MIN_PCT if depth_preferred and t1_source == "STRUCTURAL" else config.EXPECTANCY_MIN_PCT_RAISED
@@ -420,6 +421,7 @@ def compute_sl(
         position_value = 0.0
 
     target_pct = (target - entry) / entry * 100.0 if (target and entry > 0) else 0.0
+    target_2_pct = (target_2 - entry) / entry * 100.0 if (target_2 and entry > 0) else 0.0
 
     return {
         "sl": anchor,
@@ -437,6 +439,12 @@ def compute_sl(
         "sl_target_pct": round(target_pct, 2),
         "sl_t1_source": t1_source,
         "sl_t1_basis": t1_basis,
+        "t1": target,
+        "sl_target_2": target_2,
+        "sl_target_2_pct": round(target_2_pct, 2),
+        "sl_t2_source": t2_source,
+        "sl_t2_basis": t2_basis,
+        "t2": target_2,
         "sl_expectancy_bar": expectancy_bar,
         "sl_rr_ratio": rr_ratio,
         "sl_rr_pass": rr_pass,
@@ -500,3 +508,53 @@ def _select_t1(
     # Last resort
     target_5pct = round(entry * 1.05, 2) if entry > 0 else None
     return target_5pct, "ATR_CHANNEL", "fallback_5pct_target"
+
+
+def _select_t2(
+    entry: float,
+    t1: Optional[float],
+    anchor: float,
+    atr: float,
+    nearest_resistance: Optional[float],
+    resistance_levels: Optional[list[float]],
+    df: pd.DataFrame,
+) -> tuple[Optional[float], str, str]:
+    """
+    Select T2 ensuring T2 > T1 > entry:
+    1. STRUCTURAL: Prior overhead resistance strictly above T1
+    2. MEASURED_MOVE: 2.0x base consolidation height projected from breakout
+    3. ATR_CHANNEL: Entry + 3.0 x ATR(14) or T1 + 1.5 x ATR(14)
+    4. FALLBACK: max(T1 * 1.08, entry * 1.15)
+    """
+    if entry <= 0:
+        return None, "NONE", "no_entry"
+
+    base_t1 = t1 if (t1 and t1 > entry) else round(entry * 1.06, 2)
+    min_step_from_t1 = max(atr * 0.5, entry * 0.03)
+
+    # 1. Structural resistance candidates strictly above T1
+    if resistance_levels:
+        higher_structural = [r for r in resistance_levels if r >= (base_t1 + min_step_from_t1)]
+        if higher_structural:
+            target_2 = min(higher_structural)
+            return target_2, "STRUCTURAL", f"structural_resistance_t2 ({target_2:.2f}, +{(target_2-entry)/entry*100:.1f}%)"
+
+    # 2. Measured Move (2x consolidation base height projected from breakout)
+    if df is not None and len(df) >= 20:
+        recent_20 = df.tail(20)
+        base_low = float(recent_20["low"].min())
+        base_high = float(recent_20["high"].max())
+        base_height = base_high - base_low
+        measured_t2 = round(entry + 2.0 * base_height, 2)
+        if measured_t2 >= (base_t1 + min_step_from_t1):
+            return measured_t2, "MEASURED_MOVE", f"measured_move_2x (+{2.0*base_height:.2f} 2x base height, target {measured_t2:.2f})"
+
+    # 3. ATR Channel Extension (Entry + 3.0 x ATR or base_t1 + 1.5 x ATR)
+    if atr > 0:
+        atr_target_2 = round(max(entry + 3.0 * atr, base_t1 + 1.5 * atr), 2)
+        if atr_target_2 >= (base_t1 + min_step_from_t1):
+            return atr_target_2, "ATR_CHANNEL", f"atr_channel_t2 (+3.0xATR({atr:.2f}), target {atr_target_2:.2f})"
+
+    # 4. Fallback ensuring T2 > T1
+    fallback_t2 = round(max(base_t1 * 1.08, entry * 1.15), 2)
+    return fallback_t2, "ATR_CHANNEL", f"fallback_t2_target ({fallback_t2:.2f})"

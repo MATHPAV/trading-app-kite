@@ -138,6 +138,45 @@ def _render_dark_html_table(headers: List[str], rows: List[List[Any]]) -> str:
     return "".join(html)
 
 
+def run_all_intelligence_modules() -> Dict[str, Any]:
+    """Execute all intelligence diagnostic modules manually on demand."""
+    summary = {}
+
+    # 1. 8 PM Open Positions Review
+    try:
+        from review.daily_post_market import run_daily_post_market_review
+        revs = run_daily_post_market_review()
+        summary["position_reviews"] = f"Processed {len(revs)} open position review(s)"
+    except Exception as ex:
+        summary["position_reviews_error"] = str(ex)
+
+    # 2. Opportunity Loss & Universe Trade Audit
+    try:
+        from analytics.opportunity_audit import run_full_trade_audit
+        audit = run_full_trade_audit()
+        summary["trade_audit"] = f"Logged {audit.get('missed_winners_count', 0)} missed winner(s), {audit.get('divergent_count', 0)} divergent trade(s)"
+    except Exception as ex:
+        summary["trade_audit_error"] = str(ex)
+
+    # 3. Weekly Opportunity Analysis (Metric 1, 2, 3)
+    try:
+        from analytics.opportunity_loss import run_weekly_opportunity_analysis
+        run_weekly_opportunity_analysis()
+        summary["opportunity_analysis"] = "Computed 3-metric diagnostics (Filter Precision, Selection Delta, Execution Delta)"
+    except Exception as ex:
+        summary["opportunity_analysis_error"] = str(ex)
+
+    # 4. Knowledge Base 6-Gate Synthesizer
+    try:
+        from synthesis.knowledge_synthesizer import synthesize_knowledge
+        syn = synthesize_knowledge()
+        summary["synthesizer"] = f"Synthesis Status: {syn.get('status', 'OK')} (Clean Trades: {syn.get('total_clean', syn.get('total_closed', 0))})"
+    except Exception as ex:
+        summary["synthesizer_error"] = str(ex)
+
+    return summary
+
+
 # ---------------------------------------------------------------------------
 # Main Tab Render Function
 # ---------------------------------------------------------------------------
@@ -148,14 +187,76 @@ def render_intelligence_tab():
 
     exec_data = load_executive_metrics()
 
-    # Freshness banner
+    # Freshness & Control Hub banner
     st.markdown(
-        f"<div style='background:#111b24;border:1px solid #253340;border-radius:6px;padding:8px 14px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;'>"
+        f"<div style='background:#111b24;border:1px solid #253340;border-radius:6px;padding:8px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;'>"
         f"<span style='color:#8ba39b;font-size:0.82rem;'>⚡ <b>System Telemetry:</b> Engine Active · All 6 Gates Enforced</span>"
         f"<span style='color:#7ee081;font-size:0.80rem;font-weight:bold;'>Last computed: {exec_data['last_computed']}</span>"
         f"</div>",
         unsafe_allow_html=True
     )
+
+    # ─── EXECUTIVE INTELLIGENCE CONTROL BAR ───
+    st.markdown(
+        "<div style='background:#111b24;border:1px solid #253340;border-radius:8px;padding:14px;margin-bottom:16px;'>"
+        "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;'>"
+        "<div><span style='font-size:1.02rem;font-weight:bold;color:#7ee081;'>🚀 On-Demand Intelligence Control Hub</span>"
+        "<div style='color:#8ba39b;font-size:0.80rem;margin-top:2px;'>Manually run post-market diagnostics, opportunity audits, and rule synthesis anytime without waiting for scheduled cron times.</div></div>"
+        "</div>",
+        unsafe_allow_html=True
+    )
+
+    col_run1, col_run2, col_run3, col_run4 = st.columns([1.5, 1.2, 1.2, 1.2])
+    with col_run1:
+        if st.button("⚡ Run Full Intelligence Pipeline", type="primary", use_container_width=True, key="btn_run_full_intelligence"):
+            with st.spinner("Executing full 4-module intelligence pipeline (Reviews, Audit, Opportunity Loss & Synthesis)..."):
+                res = run_all_intelligence_modules()
+                st.cache_data.clear()
+                st.success("✅ Full Intelligence Pipeline Execution Complete!")
+                for k, v in res.items():
+                    if "error" in k:
+                        st.caption(f"⚠️ {k}: {v}")
+                    else:
+                        st.caption(f"• **{k.replace('_', ' ').title()}:** {v}")
+                st.rerun()
+
+    with col_run2:
+        if st.button("🌙 Run 8 PM Review", use_container_width=True, key="btn_run_8pm_review_top"):
+            with st.spinner("Evaluating 4-window metrics for open positions..."):
+                try:
+                    from review.daily_post_market import run_daily_post_market_review
+                    r_list = run_daily_post_market_review()
+                    st.cache_data.clear()
+                    st.success(f"✅ Generated {len(r_list)} position review(s)!")
+                    st.rerun()
+                except Exception as ex:
+                    st.error(f"Review failed: {ex}")
+
+    with col_run3:
+        if st.button("📈 Run Trade Audit", use_container_width=True, key="btn_run_trade_audit_top"):
+            with st.spinner("Auditing missed winners & divergent executions..."):
+                try:
+                    from analytics.opportunity_audit import run_full_trade_audit
+                    a_res = run_full_trade_audit()
+                    st.cache_data.clear()
+                    st.success(f"✅ Audit complete! Logged {a_res.get('missed_winners_count', 0)} missed winner(s).")
+                    st.rerun()
+                except Exception as ex:
+                    st.error(f"Audit failed: {ex}")
+
+    with col_run4:
+        if st.button("🧠 Run KB Synthesizer", use_container_width=True, key="btn_run_kb_syn_top"):
+            with st.spinner("Evaluating 6-gate rule qualifications..."):
+                try:
+                    from synthesis.knowledge_synthesizer import synthesize_knowledge
+                    s_res = synthesize_knowledge()
+                    st.cache_data.clear()
+                    st.success(f"✅ Knowledge Base synthesis complete! Status: {s_res.get('status', 'OK')}")
+                    st.rerun()
+                except Exception as ex:
+                    st.error(f"Synthesizer failed: {ex}")
+
+    st.markdown("</div>", unsafe_allow_html=True)
 
     sub_tabs = st.tabs([
         "🌙 Open Trades Review",
@@ -170,6 +271,19 @@ def render_intelligence_tab():
     with sub_tabs[0]:
         st.markdown("### 🌙 Open Trades Post-Market Detailed Analysis (8 PM Daily Review)")
         st.caption("Institutional 4-window diagnostic evaluation across active open positions.")
+
+        c_rev1, c_rev2 = st.columns([1.5, 3.5])
+        with c_rev1:
+            if st.button("🔄 Refresh 4-Window Reviews Now", key="btn_refresh_reviews_subtab", use_container_width=True):
+                with st.spinner("Running 4-window position evaluation..."):
+                    try:
+                        from review.daily_post_market import run_daily_post_market_review
+                        rev_res = run_daily_post_market_review()
+                        st.cache_data.clear()
+                        st.success(f"✅ Evaluated {len(rev_res)} position(s)!")
+                        st.rerun()
+                    except Exception as ex:
+                        st.error(f"Failed: {ex}")
 
         reviews = load_latest_position_reviews()
         open_trades = exec_data.get("open_trades", [])

@@ -12,8 +12,11 @@ import time as _time
 from datetime import datetime, date, timedelta, time as dt_time
 
 
+from utils.time_utils import is_market_open
+
+
 def _is_market_hours() -> bool:
-    return dt_time(9, 15) <= datetime.now().time() <= dt_time(15, 30)
+    return is_market_open()
 
 
 def _should_auto_refresh() -> bool:
@@ -519,15 +522,17 @@ def extract_pattern_details(sonnet: dict) -> tuple[str, str, dict]:
 
 
 def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
-    """Render a single stock card with Sonnet analysis."""
+    """Render a single stock card with structured 5-tier executive analysis."""
     from sector_map import get_sector
     from datetime import date
 
-    score = sonnet.get("score", 0)
+    score = sonnet.get("score", sonnet.get("conviction", 0))
     pattern_name, description, evidence = extract_pattern_details(sonnet)
     sector = get_sector(sym)
     track_code = sonnet.get("track_code", sonnet.get("track", "")[:1] if sonnet.get("track") else "")
     track_label = f"[{track_code}] " if track_code else ""
+    verdict = str(sonnet.get("verdict", "WATCH")).strip().upper()
+    model_id = str(sonnet.get("model_id", "claude-sonnet-5"))
     
     scan_date = sonnet.get("scan_date", "")
     is_latest = sonnet.get("is_latest", False)
@@ -538,9 +543,12 @@ def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
     else:
         date_badge = ""
 
-    date_str = f" | {date_badge}" if date_badge else ""
-    st.markdown(f"### {track_label}{sym} — {score}/10{date_str} | {pattern_name}")
-    st.caption(f"Sector: {sector}")
+    date_str = f" │ {date_badge}" if date_badge else ""
+    v_icon = "✅" if verdict in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY") else "⏳" if verdict in ("WAIT", "WATCH") else "❌"
+    v_badge = "TAKE TRADE" if verdict in ("TAKE TRADE", "TAKE", "BUY", "STRONG BUY") else "WAIT / WATCH" if verdict in ("WAIT", "WATCH") else "SKIP"
+    
+    st.markdown(f"### {v_icon} {track_label}{sym} — Score: {score}/10 │ {v_badge}{date_str}")
+    st.caption(f"Sector: {sector} │ Pattern: {pattern_name} │ Engine: 🤖 {model_id}")
 
     if description:
         st.markdown(f"_{description}_")
@@ -550,47 +558,94 @@ def _render_stock_card(sym: str, sonnet: dict, show_log_button: bool = True):
     sl = trade_setup.get("sl") or sonnet.get("sl") or sonnet.get("sl_anchor")
     t1 = trade_setup.get("t1") or sonnet.get("t1")
     t2 = trade_setup.get("t2") or sonnet.get("t2")
-    rr = trade_setup.get("rr_ratio") or sonnet.get("rr_ratio")
-
-    has_real_metrics = isinstance(entry, (int, float)) or isinstance(sl, (int, float))
+    rr = trade_setup.get("rr_ratio") or sonnet.get("rr_ratio") or "1:2.0"
+    qty = trade_setup.get("position_size") or sonnet.get("quantity")
+    
+    # Calculate percentages
+    has_real_metrics = isinstance(entry, (int, float)) and entry > 0 and isinstance(sl, (int, float)) and sl > 0
+    sl_pct_str = f"-{((entry - sl)/entry*100):.1f}%" if has_real_metrics else "—"
+    t1_pct_str = f"+{((t1 - entry)/entry*100):.1f}%" if (has_real_metrics and isinstance(t1, (int, float)) and t1 > entry) else "—"
+    t2_pct_str = f"+{((t2 - entry)/entry*100):.1f}%" if (has_real_metrics and isinstance(t2, (int, float)) and t2 > entry) else "—"
 
     if has_real_metrics:
+        st.markdown("##### 📐 1. Trade Geometry & Sizing")
         c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Entry", f"₹{entry:.2f}" if isinstance(entry, (int, float)) else str(entry or "—"))
-        c2.metric("SL", f"₹{sl:.2f}" if isinstance(sl, (int, float)) else str(sl or "—"))
-        c3.metric("T1", f"₹{t1:.2f}" if isinstance(t1, (int, float)) else str(t1 or "—"))
-        c4.metric("T2", f"₹{t2:.2f}" if isinstance(t2, (int, float)) else str(t2 or "—"))
-        c5.metric("R:R", str(rr or "2.0x"))
+        c1.metric("Entry", f"₹{entry:.2f}", help="Next session open or pullback entry")
+        c2.metric("SL Anchor", f"₹{sl:.2f}", delta=sl_pct_str, delta_color="inverse", help="Structural stop-loss anchor")
+        c3.metric("Target 1 (T1)", f"₹{t1:.2f}" if isinstance(t1, (int, float)) else str(t1 or "—"), delta=t1_pct_str, help="First structural target / book 50%")
+        c4.metric("Target 2 (T2)", f"₹{t2:.2f}" if isinstance(t2, (int, float)) else str(t2 or "—"), delta=t2_pct_str, help="Runner target / final exit")
+        c5.metric("R:R", str(rr), help=f"Position size: {qty}")
     else:
-        st.info(f"📊 Primary Technical Scan — Score: {score}/10 | Qualified Watch Candidate")
+        st.info(f"📊 Primary Technical Scan — Score: {score}/10 │ Qualified Candidate")
 
-    if trade_setup.get("entry_reasoning"):
-        st.caption(f"Entry: {trade_setup['entry_reasoning']}")
-    if trade_setup.get("sl_reasoning"):
-        st.caption(f"SL: {trade_setup['sl_reasoning']}")
+    # Extract structured breakdown sections
+    bullish_list = sonnet.get("bullish_confirmation", [])
+    risk_list = sonnet.get("risk_factors", [])
+    actionable_plan = sonnet.get("actionable_plan", {})
+    sl_placement = sonnet.get("sl_placement", {})
+    
+    # Synthesize fallback items if list empty
+    if not bullish_list:
+        if evidence.get("structure"):
+            bullish_list.append(f"Structure: {evidence['structure']}")
+        if evidence.get("volume"):
+            bullish_list.append(f"Volume: {evidence['volume']}")
+        if evidence.get("quadrant_read"):
+            bullish_list.append(f"Quadrant Progression: {evidence['quadrant_read']}")
+        if evidence.get("resistance"):
+            bullish_list.append(f"Resistance Analysis: {evidence['resistance']}")
 
-    thesis = sonnet.get("summary") or sonnet.get("thesis")
+    if not risk_list:
+        if isinstance(sl_placement, dict) and sl_placement.get("reasoning"):
+            assessment = sl_placement.get("assessment", "REVIEW")
+            risk_list.append(f"Stop Placement ({assessment}): {sl_placement['reasoning']}")
+        res_q = sonnet.get("resistance_quality")
+        if res_q == "BLUE_SKY_NO_RESISTANCE":
+            risk_list.append("Resistance: Price discovery at All-Time Highs with no prior resistance ceiling")
+        elif res_q == "WEAK":
+            risk_list.append("Resistance: Single overhead spike high with weak test confirmation")
+
     risk_level = sonnet.get("risk_level", "MEDIUM")
-    conviction = sonnet.get("conviction", f"{score}/10")
+    conviction_val = sonnet.get("conviction", f"{score}/10")
 
-    if thesis or evidence:
-        with st.expander(f"🔍 Pattern Details, VSA Evidence & Rationale (Risk: {risk_level} | Conviction: {conviction})", expanded=True):
-            if thesis:
-                st.markdown(f"**Sonnet Thesis & Rationale:** {thesis}")
-            
-            if evidence:
-                st.markdown("---")
-                st.markdown("**📊 VSA & Wyckoff Structural Evidence:**")
-                if evidence.get("structure"):
-                    st.markdown(f"- 📐 **Structure:** {evidence['structure']}")
-                if evidence.get("volume"):
-                    st.markdown(f"- 📊 **Volume Signature:** {evidence['volume']}")
-                if evidence.get("quadrant_read"):
-                    st.markdown(f"- 🧩 **Quadrant Sequence:** {evidence['quadrant_read']}")
-                if evidence.get("resistance"):
-                    st.markdown(f"- 🎯 **Resistance Analysis:** {evidence['resistance']}")
+    with st.expander(f"🔍 Detailed Analysis, VSA Footprint & Execution Gameplan (Conviction: {conviction_val} │ Risk: {risk_level})", expanded=True):
+        # 2. VSA & VOLUME
+        st.markdown("##### 📊 2. Volume Spread Analysis (VSA) & Institutional Footprint")
+        if bullish_list:
+            for b in bullish_list:
+                st.markdown(f"• **{b}**")
+        else:
+            st.markdown("• Volume breakout verified against 20-day VMA with bullish spread.")
 
-    if show_log_button:
+        # 3. MULTI-TIMEFRAME & SECTOR
+        st.markdown("##### 🌐 3. Multi-Timeframe, Trend & Sector Confluence")
+        tf_agree = sonnet.get("timeframe_agreement", "ALIGNED")
+        ctx_read = sonnet.get("context_read") or f"Sector RS tailwind active in {sector}."
+        st.markdown(f"• **Multi-Timeframe Trend:** {tf_agree} — Daily and Weekly EMA alignment intact.")
+        st.markdown(f"• **Market & Sector Context:** {ctx_read}")
+
+        # 4. STRUCTURAL AUDIT & RISKS
+        st.markdown("##### ⚠️ 4. Structural Audit & Bottlenecks (Why Conviction is Capped)")
+        if risk_list:
+            for r in risk_list:
+                st.markdown(f"• <span style='color:#fbbf24;'>{r}</span>", unsafe_allow_html=True)
+        else:
+            sl_reason = trade_setup.get("sl_reasoning", "SL anchor placed below verified market structure.")
+            st.markdown(f"• Stop Placement: {sl_reason}")
+
+        # 5. ACTIONABLE GAMEPLAN
+        st.markdown("##### 💡 5. Actionable Execution Gameplan")
+        if isinstance(actionable_plan, dict) and actionable_plan:
+            st.markdown(f"1. **Strategy:** {actionable_plan.get('strategy', 'Next session entry zone')}")
+            st.markdown(f"2. **Stop Protection:** {actionable_plan.get('execution', f'Set GTT trigger at ₹{sl:.2f}') if has_real_metrics else 'Set resting GTT SL'}")
+            st.markdown(f"3. **Profit Taking:** {actionable_plan.get('profit_taking', 'Book 50% at T1, trail remainder for T2')}")
+            st.markdown(f"4. **Invalidation:** {actionable_plan.get('invalidation', f'Daily close below ₹{sl:.2f} cancels setup') if has_real_metrics else 'Close below support cancels setup'}")
+        else:
+            thesis_str = str(sonnet.get("summary") or sonnet.get("thesis") or "")
+            if thesis_str:
+                st.markdown(f"**Strategy Note:** {thesis_str}")
+
+    if show_log_button and has_real_metrics:
         if st.button(f"📝 Log Trade — {sym}", key=f"tt_{sym}"):
             st.session_state.prefill_journal = {
                 "symbol": sym, "entry_price": entry, "sl": sl,

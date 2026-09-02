@@ -191,6 +191,15 @@ def validate_sonnet_result(
                 result["verdict"] = "SKIP"
                 result["gate_violation_target"] = True
                 violations.append(f"target_violation: target gain ({target_pct:.2f}%) < {TARGET_MIN_LIMIT}% min floor")
+            
+            # Ensure T2 strictly exceeds T1
+            t2 = _extract_t2(result)
+            if t2 is not None and (t2 <= t1 or t2 <= entry):
+                fixed_t2 = round(max(t1 * 1.08, entry * 1.15), 2)
+                if "trade_setup" in result and isinstance(result["trade_setup"], dict):
+                    result["trade_setup"]["t2"] = fixed_t2
+                    result["trade_setup"]["t2_pct"] = f"{(fixed_t2 - entry)/entry*100:.2f}% from entry"
+                result["t2"] = fixed_t2
 
     # Gate 3: Stop Depth Verification
     verdict = str(result.get("verdict", "SKIP")).strip().upper()
@@ -240,5 +249,14 @@ def _extract_t1(result: dict) -> Optional[float]:
     t1 = ts.get("t1", result.get("t1"))
     try:
         return float(t1) if t1 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _extract_t2(result: dict) -> Optional[float]:
+    ts = result.get("trade_setup", {})
+    t2 = ts.get("t2", result.get("t2"))
+    try:
+        return float(t2) if t2 else None
     except (ValueError, TypeError):
         return None

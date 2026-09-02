@@ -181,3 +181,29 @@ def test_b3_7_sl_strictly_less_than_entry():
     assert sl_res["sl_anchor"] < 875.55
     assert sl_res["depth_pct"] > 0
 
+
+def test_b3_8_target2_strictly_greater_than_target1():
+    """
+    B3-8: Target 2 (T2) must always be strictly greater than Target 1 (T1) and Entry.
+    """
+    df = _generate_synthetic_candles(120, base_price=100.0, daily_vol=2.0)
+    
+    # Case 1: Standard compute_sl
+    res1 = compute_sl(entry=100.0, df=df)
+    assert res1["t1"] > 100.0
+    assert res1["t2"] > res1["t1"]
+    assert res1["sl_target"] == res1["t1"]
+    assert res1["sl_target_2"] == res1["t2"]
+
+    # Case 2: Structural resistance provided at +15% (e.g. 115)
+    res2 = compute_sl(entry=100.0, df=df, resistance_levels=[115.0, 130.0])
+    assert res2["t1"] == 115.0
+    assert res2["t2"] == 130.0
+    assert res2["t2"] > res2["t1"]
+
+    # Case 3: Only single high resistance provided at +18% (e.g. 118)
+    res3 = compute_sl(entry=100.0, df=df, resistance_levels=[118.0])
+    assert res3["t1"] == 118.0
+    assert res3["t2"] > 118.0
+
+

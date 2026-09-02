@@ -482,13 +482,15 @@ kite_status = "connected" if kite_connected else "disconnected"
 kite_color = "#7ee081" if kite_connected else "#f87171"
 
 # Fetch live market data for top bar
+from utils.time_utils import is_market_open, get_ist_now
+
 nifty_chip = "NIFTY — loading"
 nifty_chip_class = "chip-grey"
 nifty_price = ""
 banknifty_chip = "BANKNIFTY — loading"
 banknifty_chip_class = "chip-grey"
 vix_display = "VIX —"
-market_state = "MARKET CLOSED" if not (dt_time(9, 15) <= datetime.now().time() <= dt_time(15, 30)) else "LIVE STREAM"
+market_state = "MARKET CLOSED" if not is_market_open() else "LIVE STREAM"
 market_state_color = "#8ba39b" if "CLOSED" in market_state else "#7ee081"
 
 try:
@@ -668,31 +670,43 @@ with tabs[8]:
                 except Exception as ex_t:
                     st.error(f"❌ Authentication Failed: {ex_t}")
 
-    # ─── TELEGRAM BOT DIAGNOSTICS & TEST ───
+    # ─── TELEGRAM BOT & BACKGROUND DAEMON DIAGNOSTICS ───
     st.divider()
-    st.markdown("### 📱 Telegram Bot & Alert Diagnostics")
-    st.caption("Test and verify your Telegram Bot API connection and channel alert delivery.")
+    st.markdown("### 📱 Telegram Bot & 24/7 Alert Daemon Diagnostics")
+    st.caption("Live monitoring of real-time price alerts, background worker daemon, and scheduled session digests.")
     
+    from monitor.background_alert_daemon import get_daemon_status, dispatch_position_digest
+    daemon_st = get_daemon_status()
+    d_alive = daemon_st.get("is_alive", False)
+    d_auth = daemon_st.get("auth_status", "UNKNOWN")
+    d_open = daemon_st.get("open_positions_count", 0)
+    d_sent = daemon_st.get("alerts_sent_today", 0)
+
     col_tg1, col_tg2 = st.columns([1, 1])
     with col_tg1:
         from alerts.telegram_bot import is_configured, _get_credentials
         token, chat_id = _get_credentials()
         tg_status = "CONFIGURED ✅" if is_configured() else "NOT CONFIGURED ❌"
         tg_color = "#7ee081" if is_configured() else "#f87171"
+        
+        d_color = "#7ee081" if d_alive and d_auth == "AUTHENTICATED_LIVE" else "#fbbf24" if d_alive else "#f87171"
+        d_label = "LIVE & POLLING (30s)" if d_alive and d_auth == "AUTHENTICATED_LIVE" else "WAITING KITE LOGIN" if d_alive else "INACTIVE"
+        
         st.markdown(
             f"<div class='glass-card' style='border:1px solid #253340;'>"
-            f"<h4 style='margin-top:0;color:#ffffff;'>Telegram Bot Status</h4>"
-            f"<p style='color:#cbd5e1;'><b>Status:</b> <span style='color:{tg_color};font-weight:700;'>{tg_status}</span></p>"
-            f"<p style='color:#cbd5e1;'><b>Chat ID:</b> <code style='color:#7ee081;'>{chat_id or 'Not Set'}</code></p>"
-            f"<p style='color:#cbd5e1;'><b>Bot Token:</b> <code style='color:#7ee081;'>{token[:8] if token else 'Not Set'}...</code></p>"
+            f"<h4 style='margin-top:0;color:#ffffff;'>Alert Engine Status</h4>"
+            f"<p style='color:#cbd5e1;'><b>Telegram Bot:</b> <span style='color:{tg_color};font-weight:700;'>{tg_status}</span></p>"
+            f"<p style='color:#cbd5e1;'><b>Background Daemon:</b> <span style='color:{d_color};font-weight:700;'>🟢 {d_label}</span></p>"
+            f"<p style='color:#cbd5e1;'><b>Guarded Positions:</b> <code style='color:#7ee081;'>{d_open} Open Trades</code> │ <b>Alerts Dispatched:</b> <code style='color:#7ee081;'>{d_sent} Today</code></p>"
+            f"<p style='color:#cbd5e1;'><b>Scheduled Digests:</b> <code style='color:#7ee081;'>11:30 AM & 2:00 PM IST</code></p>"
             f"</div>",
             unsafe_allow_html=True
         )
     with col_tg2:
-        st.write("**Instant Telegram Channel Delivery Test:**")
+        st.write("**Instant Telegram Channel Actions:**")
         col_tgb1, col_tgb2 = st.columns(2)
         with col_tgb1:
-            if st.button("🧪 Send Test Alert to Telegram", type="primary", use_container_width=True, key="btn_test_tg_session"):
+            if st.button("🧪 Connection Test", type="primary", use_container_width=True, key="btn_test_tg_session"):
                 from alerts.telegram_bot import send_message
                 now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 test_msg = f"⚡ <b>TradeAI Terminal Connection Test</b>\nTime: {now_str}\nStatus: Telegram Bot Connected & Live! 🚀"
@@ -702,7 +716,22 @@ with tabs[8]:
                     st.error("❌ Failed to send Telegram message.")
 
         with col_tgb2:
-            if st.button("🎯 Test Target & SL Alert Msg", use_container_width=True, key="btn_test_target_alert"):
+            if st.button("📊 Send Position Snapshot", use_container_width=True, key="btn_dispatch_digest_now"):
+                with st.spinner("Compiling live position quotes..."):
+                    try:
+                        from data.kite_handler import KiteHandler
+                        kh = KiteHandler()
+                        if dispatch_position_digest(kh, "Live On-Demand Snapshot"):
+                            st.success("📱 Live position snapshot delivered to Telegram!")
+                        else:
+                            st.info("ℹ️ No open positions found in journal to snapshot.")
+                    except Exception as ex_dig:
+                        st.error(f"❌ Failed to dispatch snapshot: {ex_dig}")
+
+        st.markdown("")
+        col_tgb3, col_tgb4 = st.columns(2)
+        with col_tgb3:
+            if st.button("🎯 Test Target & SL Sample", use_container_width=True, key="btn_test_target_alert"):
                 from alerts.telegram_bot import send_message
                 from alerts.event_alerts import format_target_alert, format_sl_alert
                 msg_target = format_target_alert("RELIANCE", 2650.0, "T1", 2650.0, 2750.0, 2500.0)
@@ -710,20 +739,20 @@ with tabs[8]:
                 res1 = send_message(msg_target)
                 res2 = send_message(msg_sl)
                 if res1 and res2:
-                    st.success("🎯 Sample Target 1 & SL alert notifications sent to Telegram!")
+                    st.success("🎯 Sample Target & SL alerts delivered!")
                 else:
-                    st.error("❌ Failed to dispatch sample target alert to Telegram.")
+                    st.error("❌ Failed to dispatch sample alert.")
 
-        st.markdown("")
-        if st.button("🔔 Evaluate Watchlist & Position Alerts Now", use_container_width=True, key="btn_eval_alerts_now"):
-            with st.spinner("Fetching live quotes & evaluating price levels..."):
-                sent_c, log_msgs = evaluate_live_telegram_alerts()
-                if sent_c > 0:
-                    st.success(f"📱 Sent {sent_c} alert(s) to Telegram!")
-                else:
-                    st.info("ℹ️ Evaluation complete — no new price thresholds breached at this moment.")
-                for lm in log_msgs:
-                    st.caption(f"• {lm}")
+        with col_tgb4:
+            if st.button("🔔 Evaluate Breaches Now", use_container_width=True, key="btn_eval_alerts_now"):
+                with st.spinner("Evaluating price levels..."):
+                    sent_c, log_msgs = evaluate_live_telegram_alerts()
+                    if sent_c > 0:
+                        st.success(f"📱 Sent {sent_c} alert(s) to Telegram!")
+                    else:
+                        st.info("ℹ️ Evaluation complete — no new price thresholds breached.")
+                    for lm in log_msgs:
+                        st.caption(f"• {lm}")
 
     # ─── TERMINAL SESSION SECURITY & LOGOUT ───
     st.divider()
@@ -755,7 +784,7 @@ with tabs[8]:
 _REFRESH_INTERVAL = 30  # seconds
 
 def _market_open():
-    return dt_time(9, 15) <= datetime.now().time() <= dt_time(15, 30)
+    return is_market_open()
 
 def evaluate_live_telegram_alerts() -> tuple[int, list[str]]:
     """
@@ -900,14 +929,14 @@ def evaluate_live_telegram_alerts() -> tuple[int, list[str]]:
     return sent_count, logs
 
 # Check Telegram alerts automatically during market hours
-if _market_open():
+if is_market_open():
     try:
         evaluate_live_telegram_alerts()
     except Exception:
         pass
 
 # Auto-refresh trigger (client-side JavaScript timer — works even without interaction)
-if _market_open():
+if is_market_open():
     st_autorefresh(interval=30_000, limit=None, key="live_refresh")
 
 
@@ -915,17 +944,28 @@ if _market_open():
 # Streamlit Server Background Worker Daemon (Runs 24/7 on Streamlit Cloud)
 # ---------------------------------------------------------------------------
 @st.cache_resource
-def _start_background_telegram_worker():
-    """Starts a persistent background daemon thread on Streamlit server startup."""
+def _get_background_worker_container():
+    """Persistent container for background worker thread handle."""
+    return {"thread": None}
+
+
+def _ensure_background_telegram_worker():
+    """Starts or recovers the persistent background daemon thread."""
     import threading
     from monitor.background_alert_daemon import run_daemon
 
-    worker = threading.Thread(target=run_daemon, kwargs={"poll_interval": 30}, daemon=True)
-    worker.start()
-    return worker
+    container = _get_background_worker_container()
+    th = container.get("thread")
+    if th is None or not th.is_alive():
+        worker = threading.Thread(target=run_daemon, kwargs={"poll_interval": 30}, daemon=True)
+        worker.name = "TradeAI-BackgroundAlertDaemon"
+        worker.start()
+        container["thread"] = worker
+        return worker
+    return th
 
 
 try:
-    _start_background_telegram_worker()
+    _ensure_background_telegram_worker()
 except Exception:
     pass

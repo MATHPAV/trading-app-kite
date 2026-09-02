@@ -722,41 +722,12 @@ def render_scanner():
                     col3.metric("Actionable", sum(1 for r in scan_summary.values() if r.get("verdict") in ("TAKE TRADE", "WAIT")))
                     col4.metric("💰 Cost", f"${total_cost:.3f}")
 
-                    # Show Sonnet results as Option B cards
+                    # Show Sonnet results as structured cards
                     if sonnet_results:
-                        from ui.watchlist_tab import extract_pattern_details
-                        st.markdown("### 📊 Sonnet Analysis")
-                        for sym, s in sorted(sonnet_results.items(), key=lambda x: x[1].get("score", 0), reverse=True):
-                            score = s.get("score", 0)
-                            verdict = s.get("verdict", scan_summary.get(sym, {}).get("verdict", "—"))
-                            pattern, desc, _ = extract_pattern_details(s)
-                            trade_setup = s.get("trade_setup", {})
-                            entry = trade_setup.get("entry", s.get("entry", "—"))
-                            sl_v = trade_setup.get("sl", s.get("sl", "—"))
-                            t1_v = trade_setup.get("t1", s.get("t1", "—"))
-                            t2_v = trade_setup.get("t2", s.get("t2", "—"))
-                            rr = trade_setup.get("rr_ratio", s.get("rr_ratio", "—"))
-                            model_id = s.get("model_id", "claude-sonnet-5")
-
-                            v_icon = "✅" if verdict == "TAKE TRADE" else "⏳" if verdict == "WAIT" else "❌"
-                            border_color = "#00bcd4" if verdict == "TAKE TRADE" else "#ffa000" if verdict == "WAIT" else "#555"
-
-                            desc_str = f"<div style='margin-top:0.3rem;color:#bdbdbd;font-style:italic;font-size:0.8rem;'>{desc}</div>" if desc else ""
-                            model_str = f"<span style='background:#1e293b;color:#38bdf8;padding:2px 6px;border-radius:4px;font-size:0.75rem;margin-left:8px;'>🤖 {model_id}</span>"
-                            st.markdown(
-                                f"<div style='background:#262626;border:1px solid #333;border-left:4px solid {border_color};"
-                                f"border-radius:6px;padding:0.8rem 1rem;margin-bottom:0.5rem;'>"
-                                f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
-                                f"<span style='font-weight:bold;color:#fff;font-size:1rem;'>{v_icon} {sym} {model_str}</span>"
-                                f"<span style='color:#9e9e9e;'>{score}/10 | {pattern}</span>"
-                                f"</div>"
-                                f"{desc_str}"
-                                f"<div style='margin-top:0.4rem;color:#e0e0e0;font-size:0.85rem;'>"
-                                f"Entry ₹{entry} │ SL ₹{sl_v} │ T1 ₹{t1_v} │ T2 ₹{t2_v} │ R:R {rr}"
-                                f"</div>"
-                                f"</div>",
-                                unsafe_allow_html=True,
-                            )
+                        from ui.watchlist_tab import _render_stock_card
+                        st.markdown("### 📊 Sonnet Deep-Dive Analysis")
+                        for sym, s in sorted(sonnet_results.items(), key=lambda x: float(x[1].get("score", x[1].get("conviction", 0)) or 0), reverse=True):
+                            _render_stock_card(sym, s, show_log_button=False)
                     else:
                         st.info("Sonnet did not run — check API key or threshold.")
 
@@ -828,35 +799,8 @@ def render_scanner():
         sonnet_r = st.session_state.get("sonnet_results", {})
 
         if sonnet_r:
-            from ui.watchlist_tab import extract_pattern_details
-            for sym, s in sorted(sonnet_r.items(), key=lambda x: x[1].get("score", 0), reverse=True):
-                score = s.get("score", 0)
-                verdict = s.get("verdict", "—")
-                pattern, desc, _ = extract_pattern_details(s)
-                trade_setup = s.get("trade_setup", {})
-                entry = trade_setup.get("entry", s.get("entry", "—"))
-                sl_v = trade_setup.get("sl", s.get("sl", "—"))
-                t1_v = trade_setup.get("t1", s.get("t1", "—"))
-                t2_v = trade_setup.get("t2", s.get("t2", "—"))
-                rr = trade_setup.get("rr_ratio", s.get("rr_ratio", "—"))
-
-                v_icon = "✅" if verdict == "TAKE TRADE" else "⏳" if verdict == "WAIT" else "❌"
-                border_color = "#00bcd4" if verdict == "TAKE TRADE" else "#ffa000" if verdict == "WAIT" else "#555"
-
-                desc_str = f"<div style='margin-top:0.3rem;color:#bdbdbd;font-style:italic;font-size:0.8rem;'>{desc}</div>" if desc else ""
-                st.markdown(
-                    f"<div style='background:#262626;border:1px solid #333;border-left:4px solid {border_color};"
-                    f"border-radius:6px;padding:0.8rem 1rem;margin-bottom:0.5rem;'>"
-                    f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
-                    f"<span style='font-weight:bold;color:#fff;font-size:1rem;'>{v_icon} {sym}</span>"
-                    f"<span style='color:#9e9e9e;'>{score}/10 | {pattern}</span>"
-                    f"</div>"
-                    f"{desc_str}"
-                    f"<div style='margin-top:0.4rem;color:#e0e0e0;font-size:0.85rem;'>"
-                    f"Entry ₹{entry} │ SL ₹{sl_v} │ T1 ₹{t1_v} │ T2 ₹{t2_v} │ R:R {rr}"
-                    f"</div>"
-                    f"</div>",
-                    unsafe_allow_html=True,
-                )
+            from ui.watchlist_tab import _render_stock_card
+            for sym, s in sorted(sonnet_r.items(), key=lambda x: float(x[1].get("score", x[1].get("conviction", 0)) or 0), reverse=True):
+                _render_stock_card(sym, s, show_log_button=False)
         else:
             st.info("No Sonnet results yet. Run a scan above.")

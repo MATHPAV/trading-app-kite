@@ -101,6 +101,21 @@ def log_scan_result(
             s_t1 = trade_setup.get("t1", sonnet_result.get("t1"))
             s_t2 = trade_setup.get("t2", sonnet_result.get("t2"))
             s_json = json.dumps(sonnet_result, default=str)
+        elif haiku_result:
+            s_entry = haiku_result.get("entry")
+            s_sl = haiku_result.get("sl")
+            s_t1 = haiku_result.get("t1")
+            s_t2 = haiku_result.get("t2")
+
+        if s_entry and s_t1:
+            try:
+                e_val = float(s_entry)
+                t1_val = float(s_t1)
+                t2_val = float(s_t2) if s_t2 is not None else 0.0
+                if t2_val <= t1_val or t2_val <= 0:
+                    s_t2 = round(max(t1_val * 1.08, e_val * 1.15), 2)
+            except (ValueError, TypeError):
+                pass
 
         # Determine final verdict: if Sonnet analysed the stock, use Sonnet's final verdict!
         final_verdict = haiku_result.get("verdict", "SKIP")
@@ -212,7 +227,7 @@ def should_rescan(symbol: str, days: int = 7) -> tuple[bool, Optional[dict]]:
 
 def get_sonnet_watchlist() -> list[dict[str, Any]]:
     """
-    Get all stocks with actionable verdicts from last 7 days
+    Get all stocks with actionable verdicts from last 14 days
     that have scan history — these should be tracked in live market.
     Returns newest scan first.
 
@@ -220,12 +235,12 @@ def get_sonnet_watchlist() -> list[dict[str, Any]]:
     """
     conn = _get_conn()
     try:
-        cutoff = (date.today() - timedelta(days=7)).isoformat()
+        cutoff = (date.today() - timedelta(days=14)).isoformat()
         rows = conn.execute(
             """
             SELECT DISTINCT symbol, haiku_score, haiku_verdict, haiku_pattern,
                    sonnet_entry, sonnet_sl, sonnet_t1, sonnet_t2, scan_date,
-                   sonnet_result, created_at
+                   sonnet_result, haiku_result, created_at
             FROM scan_history
             WHERE haiku_verdict NOT IN ('SKIP', 'REJECT', 'NONE')
               AND scan_date >= ?
@@ -247,9 +262,11 @@ def get_sonnet_watchlist() -> list[dict[str, Any]]:
             t1_val = row["sonnet_t1"]
             t2_val = row["sonnet_t2"]
 
-            if (entry_val is None or sl_val is None) and row["sonnet_result"]:
+            # Try parsing from sonnet_result or haiku_result if columns are empty
+            raw_res = row["sonnet_result"] or row["haiku_result"]
+            if (entry_val is None or sl_val is None) and raw_res:
                 try:
-                    s_data = json.loads(row["sonnet_result"]) if isinstance(row["sonnet_result"], str) else row["sonnet_result"]
+                    s_data = json.loads(raw_res) if isinstance(raw_res, str) else raw_res
                     if isinstance(s_data, dict):
                         ts = s_data.get("trade_setup", {})
                         entry_val = entry_val or ts.get("entry") or s_data.get("entry") or s_data.get("close")

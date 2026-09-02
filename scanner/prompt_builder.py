@@ -139,7 +139,9 @@ def build_sonnet_payload(
     entry = float(stock_data.get("entry") or stock_data.get("close") or 0.0)
     sl_anchor = float(stock_data.get("sl_anchor") or stock_data.get("sl") or 0.0)
     t1 = float(stock_data.get("sl_target") or stock_data.get("t1") or (entry * 1.06 if entry > 0 else 0.0))
-    t2 = float(stock_data.get("t2") or (entry * 1.12 if entry > 0 else 0.0))
+    t2 = float(stock_data.get("sl_target_2") or stock_data.get("t2") or 0.0)
+    if entry > 0 and (t2 <= t1 or t2 <= 0):
+        t2 = round(max(t1 * 1.08, entry * 1.15) if t1 > 0 else entry * 1.12, 2)
     depth_pct = float(stock_data.get("sl_depth_pct") or ((entry - sl_anchor) / entry * 100 if entry > 0 and sl_anchor > 0 else 0.0))
     expectancy_pct = float(stock_data.get("expectancy") or 2.45)
     target_pct = float(stock_data.get("sl_target_pct") or ((t1 - entry) / entry * 100 if entry > 0 and t1 > 0 else 0.0))
@@ -339,6 +341,20 @@ def build_sonnet_prompt(
         '    "volume": "2.1x VMA volume surge confirms institutional demand",\n'
         '    "quadrant_read": "Q3 consolidation transitioned cleanly into Q1 breakout",\n'
         '    "resistance": "Tested twice previously with declining volume"\n'
+        '  },\n'
+        '  "bullish_confirmation": [\n'
+        '    "Clean cup-and-handle consolidation with multi-week base",\n'
+        '    "2.1x VMA volume surge on breakout confirms institutional demand (Q3 consolidation to Q1 expansion)",\n'
+        '    "Daily and Weekly trends both bullish with aligned EMA stacks (9>20>50)"\n'
+        '  ],\n'
+        '  "risk_factors": [\n'
+        '    "Anchor sits below base low; verify holding on initial market open volatility"\n'
+        '  ],\n'
+        '  "actionable_plan": {\n'
+        '    "strategy": "Take trade at next session open or entry zone",\n'
+        '    "execution": "Maintain GTT stop below structural anchor",\n'
+        '    "profit_taking": "Book 50% at Target 1, trail stop to breakeven for Target 2",\n'
+        '    "invalidation": "Daily close below signal anchor invalidates thesis"\n'
         '  },\n'
         '  "reasoning": "2-3 paragraphs of pure structural and volume analysis. Do NOT restate numeric prices from input."\n'
         "}"

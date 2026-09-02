@@ -1,6 +1,6 @@
 # PERSONAL EDGE — derived from closed trades & cohort intelligence
 
-**Generated:** 2026-08-22 · **Sample:** 37 clean closed trades
+**Generated:** 2026-09-02 · **Sample:** 37 clean closed trades
 
 **Decisive Win Rate:** 70.6% (Wins: 24, Losses: 10) · **Scratch Rate:** 8.1% (3 trades)
 

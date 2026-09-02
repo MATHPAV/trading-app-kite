@@ -10,15 +10,15 @@ def render_live_monitor():
     """Render the live market monitor tab."""
     st.header("📊 Live Market Monitor")
 
-    # Check market hours
-    current_time = datetime.now().time()
-    market_open = dt_time(9, 15)
-    market_close = dt_time(15, 30)
-    market_hours = market_open <= current_time <= market_close
+    from utils.time_utils import is_market_open, get_ist_now
+
+    # Check market hours (IST aware)
+    market_hours = is_market_open()
+    now_ist = get_ist_now()
 
     if not market_hours:
-        st.warning("⏰ Market closed. Monitoring available: 9:15 AM – 3:30 PM")
-        st.caption(f"Current time: {datetime.now().strftime('%H:%M:%S')}")
+        st.warning("⏰ Market closed. Monitoring available: 9:15 AM – 3:30 PM IST")
+        st.caption(f"Current IST time: {now_ist.strftime('%I:%M:%S %p IST')}")
 
     # -----------------------------------------------------------------
     # Monitoring controls
