@@ -23,9 +23,18 @@ from journal.journal_db import (
     get_filter_rejections,
     get_active_kb_proposals,
     update_kb_proposal_status,
+    _connect,
 )
 from synthesis.knowledge_synthesizer import synthesize_knowledge, DB_PATH, EDGE_MD_PATH
-from analytics.opportunity_audit import run_full_trade_audit, analyze_missed_winners, analyze_opposite_trades
+from analytics.opportunity_audit import (
+    run_full_trade_audit,
+    analyze_missed_winners,
+    analyze_opposite_trades,
+    feed_missed_winners_to_discovery_lab,
+)
+from analytics.opportunity_loss import run_weekly_opportunity_analysis
+from review.daily_post_market import run_daily_post_market_review
+from backtest.five_year_backtester import run_5yr_strategy_backtest
 
 LAST_COMPUTED_FILE = Path("data/last_review_run.json")
 
@@ -144,7 +153,6 @@ def run_all_intelligence_modules() -> Dict[str, Any]:
 
     # 1. 8 PM Open Positions Review
     try:
-        from review.daily_post_market import run_daily_post_market_review
         revs = run_daily_post_market_review()
         summary["position_reviews"] = f"Processed {len(revs)} open position review(s)"
     except Exception as ex:
@@ -152,7 +160,6 @@ def run_all_intelligence_modules() -> Dict[str, Any]:
 
     # 2. Opportunity Loss & Universe Trade Audit
     try:
-        from analytics.opportunity_audit import run_full_trade_audit
         audit = run_full_trade_audit()
         summary["trade_audit"] = f"Logged {audit.get('missed_winners_count', 0)} missed winner(s), {audit.get('divergent_count', 0)} divergent trade(s)"
     except Exception as ex:
@@ -160,7 +167,6 @@ def run_all_intelligence_modules() -> Dict[str, Any]:
 
     # 3. Weekly Opportunity Analysis (Metric 1, 2, 3)
     try:
-        from analytics.opportunity_loss import run_weekly_opportunity_analysis
         run_weekly_opportunity_analysis()
         summary["opportunity_analysis"] = "Computed 3-metric diagnostics (Filter Precision, Selection Delta, Execution Delta)"
     except Exception as ex:
@@ -168,7 +174,6 @@ def run_all_intelligence_modules() -> Dict[str, Any]:
 
     # 4. Knowledge Base 6-Gate Synthesizer
     try:
-        from synthesis.knowledge_synthesizer import synthesize_knowledge
         syn = synthesize_knowledge()
         summary["synthesizer"] = f"Synthesis Status: {syn.get('status', 'OK')} (Clean Trades: {syn.get('total_clean', syn.get('total_closed', 0))})"
     except Exception as ex:
@@ -224,7 +229,6 @@ def render_intelligence_tab():
         if st.button("🌙 Run 8 PM Review", use_container_width=True, key="btn_run_8pm_review_top"):
             with st.spinner("Evaluating 4-window metrics for open positions..."):
                 try:
-                    from review.daily_post_market import run_daily_post_market_review
                     r_list = run_daily_post_market_review()
                     st.cache_data.clear()
                     st.success(f"✅ Generated {len(r_list)} position review(s)!")
@@ -236,7 +240,6 @@ def render_intelligence_tab():
         if st.button("📈 Run Trade Audit", use_container_width=True, key="btn_run_trade_audit_top"):
             with st.spinner("Auditing missed winners & divergent executions..."):
                 try:
-                    from analytics.opportunity_audit import run_full_trade_audit
                     a_res = run_full_trade_audit()
                     st.cache_data.clear()
                     st.success(f"✅ Audit complete! Logged {a_res.get('missed_winners_count', 0)} missed winner(s).")
@@ -248,7 +251,6 @@ def render_intelligence_tab():
         if st.button("🧠 Run KB Synthesizer", use_container_width=True, key="btn_run_kb_syn_top"):
             with st.spinner("Evaluating 6-gate rule qualifications..."):
                 try:
-                    from synthesis.knowledge_synthesizer import synthesize_knowledge
                     s_res = synthesize_knowledge()
                     st.cache_data.clear()
                     st.success(f"✅ Knowledge Base synthesis complete! Status: {s_res.get('status', 'OK')}")
@@ -277,7 +279,6 @@ def render_intelligence_tab():
             if st.button("🔄 Refresh 4-Window Reviews Now", key="btn_refresh_reviews_subtab", use_container_width=True):
                 with st.spinner("Running 4-window position evaluation..."):
                     try:
-                        from review.daily_post_market import run_daily_post_market_review
                         rev_res = run_daily_post_market_review()
                         st.cache_data.clear()
                         st.success(f"✅ Evaluated {len(rev_res)} position(s)!")
@@ -368,7 +369,6 @@ def render_intelligence_tab():
 
         if btn_c2.button("🧪 Feed Missed Winners to 5-Year Discovery Lab", key="btn_feed_discovery"):
             with st.spinner("Mining technical features of missed winners and running 5-year historical backtests (2021–2026)..."):
-                from analytics.opportunity_audit import feed_missed_winners_to_discovery_lab
                 feed_res = feed_missed_winners_to_discovery_lab()
                 st.success(f"Feedback Pipeline Complete! Backtested {feed_res['backtests_run']} missed winner rules over 5 years (2021–2026). Queued {feed_res['proposals_queued']} proposals into Knowledge Base!")
 
@@ -580,14 +580,12 @@ def render_intelligence_tab():
                     b_col1, b_col2 = st.columns([2, 1])
                     if b_col1.button(f"⚡ Run 5-Year Backtest for '{p_name}'", key=f"bt_{ins['id']}"):
                         with st.spinner("Running 5-year path-dependent historical backtest (2021–2026)..."):
-                            from backtest.five_year_backtester import run_5yr_strategy_backtest
                             bt_res = run_5yr_strategy_backtest(hyp_dict)
                             st.session_state[f"bt_result_{ins['id']}"] = bt_res
                             
                             # Auto-submit passed backtests to Knowledge Base Queue (M3)
                             if bt_res.get("firewall_passed"):
                                 try:
-                                    from synthesis.knowledge_synthesizer import synthesize_knowledge
                                     synthesize_knowledge()
                                 except Exception as _ex_syn:
                                     pass
