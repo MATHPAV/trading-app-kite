@@ -32,6 +32,7 @@ from analytics.opportunity_audit import (
     analyze_opposite_trades,
     feed_missed_winners_to_discovery_lab,
 )
+from analytics.weekly_llm_insights import run_weekly_llm_post_mortem
 from analytics.opportunity_loss import run_weekly_opportunity_analysis
 from review.daily_post_market import run_daily_post_market_review
 from backtest.five_year_backtester import run_5yr_strategy_backtest
@@ -361,10 +362,19 @@ def render_intelligence_tab():
         st.markdown("### 📈 Opportunity Loss & Trade Audit Lab")
         st.caption("Daily universe audit evaluating missed winners (high-conviction setups skipped) vs opposite trade executions and root cause analysis.")
 
+        win_c1, win_c2 = st.columns([1.5, 3.5])
+        with win_c1:
+            audit_days = st.selectbox(
+                "📅 Audit Lookback Window",
+                [7, 14, 30],
+                format_func=lambda d: f"Past {d} Days ({'Weekly Run' if d==7 else f'{d}d Window'})",
+                key="audit_days_selector"
+            )
+
         btn_c1, btn_c2 = st.columns(2)
-        if btn_c1.button("🚀 Run Daily Trade Audit Engine", key="btn_run_trade_audit"):
+        if btn_c1.button(f"🚀 Run Trade Audit Engine ({audit_days} Days)", key="btn_run_trade_audit"):
             with st.spinner("Analyzing universe candidate recommendations vs executed trade journal..."):
-                audit_res = run_full_trade_audit()
+                audit_res = run_full_trade_audit(days=audit_days)
                 st.success(f"Audit completed! Logged {audit_res['missed_winners_count']} missed winners and {audit_res['divergent_count']} divergent trade overrides.")
 
         if btn_c2.button("🧪 Feed Missed Winners to 5-Year Discovery Lab", key="btn_feed_discovery"):
@@ -373,7 +383,7 @@ def render_intelligence_tab():
                 st.success(f"Feedback Pipeline Complete! Backtested {feed_res['backtests_run']} missed winner rules over 5 years (2021–2026). Queued {feed_res['proposals_queued']} proposals into Knowledge Base!")
 
         try:
-            audit_data = run_full_trade_audit()
+            audit_data = run_full_trade_audit(days=audit_days)
         except Exception as _ex_aud:
             audit_data = {
                 "missed_winners": [],
@@ -387,6 +397,19 @@ def render_intelligence_tab():
             }
         missed_list = audit_data.get("missed_winners", [])
         divergent_list = audit_data.get("divergent_trades", [])
+
+        # Breakdown summary card
+        take_trade_count = sum(1 for m in missed_list if "TAKE" in str(m.get("tool_recommendation", "")).upper())
+        wait_watch_count = sum(1 for m in missed_list if "WAIT" in str(m.get("tool_recommendation", "")).upper() or "WATCH" in str(m.get("tool_recommendation", "")).upper())
+        st.markdown(
+            f"<div style='background:#111b24;border:1px solid #00b4d8;border-radius:6px;padding:12px;margin-bottom:14px;display:flex;justify-content:space-around;flex-wrap:wrap;'>"
+            f"<div><span style='color:#90e0ef;font-size:0.8rem;'>AUDIT WINDOW</span><br/><b style='color:#eaf7ef;'>Past {audit_days} Days</b></div>"
+            f"<div><span style='color:#90e0ef;font-size:0.8rem;'>TAKE TRADE CANDIDATES</span><br/><b style='color:#7ee081;'>{take_trade_count} Setups</b></div>"
+            f"<div><span style='color:#90e0ef;font-size:0.8rem;'>WAIT / WATCH CANDIDATES</span><br/><b style='color:#ffb703;'>{wait_watch_count} Setups</b></div>"
+            f"<div><span style='color:#90e0ef;font-size:0.8rem;'>TOTAL MISSED SETUPS</span><br/><b style='color:#eaf7ef;'>{len(missed_list)} Stocks</b></div>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
 
         # Top Audit Metrics Row
         a1, a2, a3, a4 = st.columns(4)
@@ -485,6 +508,19 @@ def render_intelligence_tab():
         st.markdown("### 📉 5-Year Backtest & Pattern Discovery Lab")
         st.caption("Path-dependent historical backtest engine (2021–2026) testing pattern hypotheses across 802 stocks.")
 
+        # Weekly Pattern Mine Execution Button
+        mine_c1, mine_c2 = st.columns([2, 2])
+        with mine_c1:
+            if st.button("🧪 Mine Patterns & Run Weekly Discovery (Last 7 Days)", type="primary", use_container_width=True, key="btn_run_weekly_pattern_mine"):
+                with st.spinner("Mining multi-factor trajectories across last 7 days of Take Trade & Wait/Watch candidates..."):
+                    try:
+                        w_res = run_weekly_llm_post_mortem()
+                        st.cache_data.clear()
+                        st.success(f"✅ Pattern Discovery Complete! Mined {w_res.get('candidate_count', 0)} candidates, discovered {len(w_res.get('cross_stock_patterns', []))} patterns.")
+                        st.rerun()
+                    except Exception as ex:
+                        st.error(f"Discovery mine failed: {ex}")
+
         # ─── 21-Day Multi-Factor Post-Mortem Section ───
         st.markdown("---")
         st.markdown("### 🔍 21-Day Candidate Multi-Factor Post-Mortem Report")
@@ -525,9 +561,9 @@ def render_intelligence_tab():
                     ])
                 st.markdown(_render_dark_html_table(pm_headers, pm_data), unsafe_allow_html=True)
             else:
-                st.info("No weekly candidate post-mortems logged yet. Runs every Friday at 8:00 PM IST.")
+                st.info("No weekly candidate post-mortems logged yet. Click 'Mine Patterns & Run Weekly Discovery' above to evaluate.")
         except Exception:
-            st.info("No weekly candidate post-mortems logged yet. Runs every Friday at 8:00 PM IST.")
+            st.info("No weekly candidate post-mortems logged yet. Click 'Mine Patterns & Run Weekly Discovery' above to evaluate.")
 
         # ─── 5-Year Strategy Discovery & Backtest Lab ───
         st.markdown("---")
@@ -539,6 +575,15 @@ def render_intelligence_tab():
             conn_ins = _connect()
             ins_rows = conn_ins.execute("SELECT * FROM weekly_insights ORDER BY id DESC LIMIT 5").fetchall()
             conn_ins.close()
+
+            if not ins_rows:
+                try:
+                    run_weekly_llm_post_mortem()
+                    conn_ins2 = _connect()
+                    ins_rows = conn_ins2.execute("SELECT * FROM weekly_insights ORDER BY id DESC LIMIT 5").fetchall()
+                    conn_ins2.close()
+                except Exception:
+                    pass
 
             if ins_rows:
                 for ins in ins_rows:

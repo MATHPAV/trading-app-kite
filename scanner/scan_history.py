@@ -52,9 +52,9 @@ def _get_conn() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute(_CREATE_SCAN_HISTORY_SQL)
     conn.execute(_CREATE_INDEX_SQL)
-    # Auto-purge records older than 7 days
+    # Auto-purge records older than 90 days
     try:
-        cutoff = (date.today() - timedelta(days=7)).isoformat()
+        cutoff = (date.today() - timedelta(days=90)).isoformat()
         conn.execute("DELETE FROM scan_history WHERE scan_date < ?", (cutoff,))
     except Exception:
         pass
