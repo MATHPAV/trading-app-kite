@@ -700,7 +700,14 @@ with tabs[8]:
     st.markdown("### 📱 Telegram Bot & 24/7 Alert Daemon Diagnostics")
     st.caption("Live monitoring of real-time price alerts, background worker daemon, and scheduled session digests.")
     
-    from monitor.background_alert_daemon import get_daemon_status, dispatch_position_digest
+    try:
+        from monitor.background_alert_daemon import get_daemon_status, dispatch_position_digest
+    except Exception:
+        def get_daemon_status() -> dict:
+            return {"is_alive": False, "auth_status": "OFFLINE", "alerts_sent_today": 0, "open_positions_count": 0}
+        def dispatch_position_digest(handler=None, slot_label="Manual Snapshot") -> bool:
+            return False
+
     daemon_st = get_daemon_status()
     d_alive = daemon_st.get("is_alive", False)
     d_auth = daemon_st.get("auth_status", "UNKNOWN")
@@ -779,27 +786,28 @@ with tabs[8]:
                     for lm in log_msgs:
                         st.caption(f"• {lm}")
 
-    # ─── TERMINAL SESSION SECURITY & LOGOUT ───
-    st.divider()
-    st.markdown("### 🔒 Terminal Session Security & Auto-Logout")
-    col_s1, col_s2 = st.columns([1, 1])
-    with col_s1:
-        login_ts = st.session_state.get("login_timestamp", _time.time())
-        login_str = datetime.fromtimestamp(login_ts).strftime("%d %b %Y, %I:%M %p") if login_ts else "Unknown"
-        st.markdown(
-            f"<div class='glass-card' style='border:1px solid #253340;'>"
-            f"<h4 style='margin-top:0;color:#ffffff;'>Active Session Lifetime</h4>"
-            f"<p style='color:#cbd5e1;'><b>Signed In At:</b> {login_str}</p>"
-            f"<p style='color:#cbd5e1;'><b>Auto-Logout Limit:</b> <span style='color:#7ee081;'>12 Hours Inactivity/Duration Limit</span></p>"
-            f"</div>",
-            unsafe_allow_html=True
-        )
-    with col_s2:
-        st.write("**Manual Session Termination:**")
-        if st.button("🔒 Sign Out / Logout of Terminal", key="btn_manual_logout_session", use_container_width=True):
-            st.session_state.authenticated = False
-            st.session_state.login_timestamp = 0
-            st.rerun()
+        # ─── TERMINAL SESSION SECURITY & LOGOUT ───
+        st.divider()
+        st.markdown("### 🔒 Terminal Session Security & Auto-Logout")
+        col_s1, col_s2 = st.columns([1, 1])
+        with col_s1:
+            login_ts = st.session_state.get("login_timestamp", _time.time())
+            login_str = datetime.fromtimestamp(login_ts).strftime("%d %b %Y, %I:%M %p") if login_ts else "Unknown"
+            st.markdown(
+                f"<div class='glass-card' style='border:1px solid #253340;'>"
+                f"<h4 style='margin-top:0;color:#ffffff;'>Active Session Lifetime</h4>"
+                f"<p style='color:#cbd5e1;'><b>Signed In At:</b> {login_str}</p>"
+                f"<p style='color:#cbd5e1;'><b>Auto-Logout Limit:</b> <span style='color:#7ee081;'>12 Hours Inactivity/Duration Limit</span></p>"
+                f"</div>",
+                unsafe_allow_html=True
+            )
+        with col_s2:
+            st.write("**Manual Session Termination:**")
+            if st.button("🔒 Sign Out / Logout of Terminal", key="btn_manual_logout_session", use_container_width=True):
+                st.session_state.authenticated = False
+                st.session_state.username = None
+                st.session_state.login_timestamp = None
+                st.rerun()
 
 # ---------------------------------------------------------------------------
 # Auto-refresh every 30 seconds during market hours (9:15 AM - 3:30 PM)
@@ -976,18 +984,21 @@ def _get_background_worker_container():
 
 def _ensure_background_telegram_worker():
     """Starts or recovers the persistent background daemon thread."""
-    import threading
-    from monitor.background_alert_daemon import run_daemon
+    try:
+        import threading
+        from monitor.background_alert_daemon import run_daemon
 
-    container = _get_background_worker_container()
-    th = container.get("thread")
-    if th is None or not th.is_alive():
-        worker = threading.Thread(target=run_daemon, kwargs={"poll_interval": 30}, daemon=True)
-        worker.name = "TradeAI-BackgroundAlertDaemon"
-        worker.start()
-        container["thread"] = worker
-        return worker
-    return th
+        container = _get_background_worker_container()
+        th = container.get("thread")
+        if th is None or not th.is_alive():
+            worker = threading.Thread(target=run_daemon, kwargs={"poll_interval": 30}, daemon=True)
+            worker.name = "TradeAI-BackgroundAlertDaemon"
+            worker.start()
+            container["thread"] = worker
+            return worker
+        return th
+    except Exception:
+        return None
 
 
 try:

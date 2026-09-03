@@ -27,32 +27,8 @@ from typing import Any
 _ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(_ROOT))
 
-from dotenv import load_dotenv
-from data.kite_handler import KiteHandler, normalize_symbol
-from journal.journal_db import get_open_trades
-from scanner.scan_history import get_sonnet_watchlist
-from alerts.telegram_bot import send_message, is_configured
-from alerts.event_alerts import format_sl_alert, format_target_alert
-from utils.time_utils import is_market_open as _is_market_open_ist, get_ist_date, get_ist_now, get_ist_time
-
-log_dir = _ROOT / "logs"
-log_dir.mkdir(exist_ok=True)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.FileHandler(log_dir / "background_alert_daemon.log"),
-        logging.StreamHandler(),
-    ],
-)
-logger = logging.getLogger("BackgroundAlertDaemon")
-
-# In-memory deduplication set for fired alerts during the market session
-_FIRED_ALERTS: set[str] = set()
-_STATUS_LOCK = threading.Lock()
-
 # Daemon health & diagnostics singleton
+_STATUS_LOCK = threading.Lock()
 _DAEMON_STATUS: dict[str, Any] = {
     "is_alive": False,
     "last_poll_time": None,
@@ -68,6 +44,38 @@ def get_daemon_status() -> dict[str, Any]:
     """Return a thread-safe snapshot of daemon health and metrics."""
     with _STATUS_LOCK:
         return dict(_DAEMON_STATUS)
+
+
+# Safe logging setup
+logger = logging.getLogger("BackgroundAlertDaemon")
+try:
+    log_dir = _ROOT / "logs"
+    log_dir.mkdir(exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[
+            logging.FileHandler(log_dir / "background_alert_daemon.log"),
+            logging.StreamHandler(),
+        ],
+    )
+except Exception:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[logging.StreamHandler()],
+    )
+
+from dotenv import load_dotenv
+from data.kite_handler import KiteHandler, normalize_symbol
+from journal.journal_db import get_open_trades
+from scanner.scan_history import get_sonnet_watchlist
+from alerts.telegram_bot import send_message, is_configured
+from alerts.event_alerts import format_sl_alert, format_target_alert
+from utils.time_utils import is_market_open as _is_market_open_ist, get_ist_date, get_ist_now, get_ist_time
+
+# In-memory deduplication set for fired alerts during the market session
+_FIRED_ALERTS: set[str] = set()
 
 
 def is_market_open() -> bool:
