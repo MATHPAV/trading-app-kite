@@ -564,48 +564,73 @@ tab_labels = [
 tabs = st.tabs(tab_labels)
 
 with tabs[0]:
-    from ui.watchlist_tab import render_watchlist
-    render_watchlist()
+    try:
+        from ui.watchlist_tab import render_watchlist
+        render_watchlist()
+    except Exception as exc:
+        st.error(f"Error loading Watchlist: {exc}")
 
 with tabs[1]:
-    from ui.scanner_tab import render_scanner
-    render_scanner()
+    try:
+        from ui.scanner_tab import render_scanner
+        render_scanner()
+    except Exception as exc:
+        st.error(f"Error loading Scanner: {exc}")
 
 with tabs[2]:
-    from ui.watchlist_tab import render_act_tab
-    render_act_tab()
+    try:
+        from ui.watchlist_tab import render_act_tab
+        render_act_tab()
+    except Exception as exc:
+        st.error(f"Error loading Act tab: {exc}")
 
 with tabs[3]:
-    # Market tab: Sector Rotation + Market Direction combined
-    from ui.sector_tab import render_sector_analysis
-    from ui.market_tab import render_market_direction
-    market_section = st.radio(
-        "Section",
-        ["Sector Rotation", "FII & Mood"],
-        horizontal=True,
-        key="market_section",
-        label_visibility="collapsed",
-    )
-    if market_section == "Sector Rotation":
-        render_sector_analysis()
-    else:
-        render_market_direction()
+    try:
+        from ui.sector_tab import render_sector_analysis
+        from ui.market_tab import render_market_direction
+        market_section = st.radio(
+            "Section",
+            ["Sector Rotation", "FII & Mood"],
+            horizontal=True,
+            key="market_section",
+            label_visibility="collapsed",
+        )
+        if market_section == "Sector Rotation":
+            render_sector_analysis()
+        else:
+            render_market_direction()
+    except Exception as exc:
+        st.error(f"Error loading Market: {exc}")
 
 with tabs[4]:
-    from ui.charts_tab import render_charts_tab
-    render_charts_tab()
+    try:
+        from ui.charts_tab import render_charts_tab
+        render_charts_tab()
+    except Exception as exc:
+        st.error(f"Error loading Charts: {exc}")
 
 with tabs[5]:
-    from ui.journal_tab import render_journal
-    render_journal()
+    try:
+        from ui.journal_tab import render_journal
+        render_journal()
+    except Exception as exc:
+        st.error(f"Error loading Journal: {exc}")
 
 with tabs[6]:
-    from ui.reports_tab import render_reports
-    render_reports()
+    try:
+        from ui.reports_tab import render_reports
+        render_reports()
+    except Exception as exc:
+        st.error(f"Error loading Reports: {exc}")
 
 with tabs[7]:
-    from ui.intelligence_tab import render_intelligence_tab
-    render_intelligence_tab()
+    try:
+        from ui.intelligence_tab import render_intelligence_tab
+        render_intelligence_tab()
+    except Exception as exc:
+        import traceback
+        st.error(f"Error loading Intelligence Tab: {exc}")
+        st.code(traceback.format_exc())
 
 with tabs[8]:
     st.markdown("### 🔑 Zerodha Morning Token Manager & Security")

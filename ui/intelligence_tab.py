@@ -372,7 +372,19 @@ def render_intelligence_tab():
                 feed_res = feed_missed_winners_to_discovery_lab()
                 st.success(f"Feedback Pipeline Complete! Backtested {feed_res['backtests_run']} missed winner rules over 5 years (2021–2026). Queued {feed_res['proposals_queued']} proposals into Knowledge Base!")
 
-        audit_data = run_full_trade_audit()
+        try:
+            audit_data = run_full_trade_audit()
+        except Exception as _ex_aud:
+            audit_data = {
+                "missed_winners": [],
+                "divergent_trades": [],
+                "total_missed_inr": 0,
+                "total_missed_r": 0.0,
+                "missed_winners_count": 0,
+                "divergent_count": 0,
+                "override_pnl_inr": 0,
+                "override_r": 0.0,
+            }
         missed_list = audit_data.get("missed_winners", [])
         divergent_list = audit_data.get("divergent_trades", [])
 
